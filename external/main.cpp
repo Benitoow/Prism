@@ -1,170 +1,69 @@
-#include <windows.h>
-#include <dwmapi.h>
-#include <d3d11.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Graphics.Capture.h>
-#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
-#include <windows.graphics.capture.interop.h>
-#include <windows.graphics.directx.direct3d11.interop.h>
-#include "upscale/IUpscaler.h"
-#include "PREPARE.h"
-#include "SPATIAL.h"
-#include "RESOLVE.h"
-#include <cstdio>
-#include <filesystem>
-#include <algorithm>
-namespace cap = winrt::Windows::Graphics::Capture;
-namespace dx = winrt::Windows::Graphics::DirectX;
-using winrt::check_hresult;
-using winrt::com_ptr;
-using Tex = com_ptr<ID3D11Texture2D>;
-struct Surface {
-  Tex t;
-  com_ptr<ID3D11ShaderResourceView> srv;
-  com_ptr<ID3D11UnorderedAccessView> uav;
+#include "selftest.h"
+#include "hint.h"
+#include <cwchar>
+#include <cstdlib>
+
+struct Options {
+  bool test = false, amd = false, upscaleProbe = false;
+  HWND probe = nullptr;
+  std::filesystem::path dir;
+  unsigned strength = 1;
+  float sharpness() const { return strength * .25f; }
+  bool interactive() const { return !test && !probe; }
 };
-struct Filter {
-  com_ptr<ID3D11Device> d;
-  com_ptr<ID3D11DeviceContext> c;
-  com_ptr<ID3D11Buffer> params;
-  com_ptr<ID3D11SamplerState> sampler;
-  com_ptr<ID3D11ComputeShader> prep, resolve, spatial;
-  Surface history, color, depth, motion, output, screen;
-  std::unique_ptr<up::IUpscaler> sdk;
-  up::Size size{};
-  UINT width, height;
-  ULONGLONG last = 0;
-  Surface make(UINT w, UINT h, DXGI_FORMAT fmt) {
-    Surface s;
-    D3D11_TEXTURE2D_DESC desc{w,
-                              h,
-                              1,
-                              1,
-                              fmt,
-                              {1, 0},
-                              D3D11_USAGE_DEFAULT,
-                              D3D11_BIND_SHADER_RESOURCE |
-                                  D3D11_BIND_UNORDERED_ACCESS};
-    check_hresult(d->CreateTexture2D(&desc, nullptr, s.t.put()));
-    check_hresult(d->CreateShaderResourceView(s.t.get(), nullptr, s.srv.put()));
-    check_hresult(
-        d->CreateUnorderedAccessView(s.t.get(), nullptr, s.uav.put()));
-    return s;
-  }
-  void init(UINT w, UINT h, UINT x, UINT y, UINT W, UINT H, bool useSdk,
-            const wchar_t *dir) {
-    width = W;
-    height = H;
-    float scale = std::min(float(W) / w, float(H) / h);
-    UINT a = std::min(W, UINT(w * scale + .5f)),
-         b = std::min(H, UINT(h * scale + .5f));
-    size = {w, h, a, b};
-    UINT data[] = {w, h, a, b, x, y, (W - a) / 2, (H - b) / 2};
-    printf("%ux%u -> %ux%u\n", w, h, a, b);
-    D3D11_BUFFER_DESC cb{sizeof(data), D3D11_USAGE_IMMUTABLE,
-                         D3D11_BIND_CONSTANT_BUFFER};
-    D3D11_SUBRESOURCE_DATA sub{data};
-    check_hresult(d->CreateBuffer(&cb, &sub, params.put()));
-    D3D11_SAMPLER_DESC sd{};
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    check_hresult(d->CreateSamplerState(&sd, sampler.put()));
-    check_hresult(d->CreateComputeShader(SPATIAL_cs, sizeof(SPATIAL_cs),
-                                         nullptr, spatial.put()));
-    screen = make(W, H, DXGI_FORMAT_R8G8B8A8_UNORM);
-    if (!useSdk)
-      return;
-    sdk = up::makeSdk(dir);
-    if (!sdk->init(d.get(), size)) {
-      puts("SDK indisponible. Repli spatial.");
-      sdk.reset();
-      return;
-    }
-    printf("AMD SDK %s\n", sdk->provider());
-    check_hresult(d->CreateComputeShader(PREPARE_cs, sizeof(PREPARE_cs),
-                                         nullptr, prep.put()));
-    check_hresult(d->CreateComputeShader(RESOLVE_cs, sizeof(RESOLVE_cs),
-                                         nullptr, resolve.put()));
-    history = make(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    color = make(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    depth = make(w, h, DXGI_FORMAT_R32_FLOAT);
-    motion = make(w, h, DXGI_FORMAT_R16G16_FLOAT);
-    output = make(a, b, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    float z[] = {.5f, .5f, .5f, 1};
-    c->ClearUnorderedAccessViewFloat(depth.uav.get(), z);
-    c->ClearUnorderedAccessViewFloat(history.uav.get(), z);
-  }
-  void pass(ID3D11ComputeShader *shader, ID3D11ShaderResourceView *src,
-            bool prepare = false) {
-    ID3D11ShaderResourceView *views[] = {src,
-                                         prepare ? history.srv.get() : nullptr};
-    ID3D11UnorderedAccessView *targets[] = {
-        prepare ? color.uav.get() : screen.uav.get(),
-        prepare ? motion.uav.get() : nullptr};
-    auto cb = params.get();
-    auto sm = sampler.get();
-    c->CSSetShader(shader, nullptr, 0);
-    c->CSSetConstantBuffers(0, 1, &cb);
-    c->CSSetSamplers(0, 1, &sm);
-    c->CSSetShaderResources(0, 2, views);
-    c->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
-    c->Dispatch(((prepare ? size.w : width) + 7) / 8,
-                ((prepare ? size.h : height) + 7) / 8, 1);
-    c->ClearState();
-  }
-  void draw(ID3D11Texture2D *input) {
-    com_ptr<ID3D11ShaderResourceView> source;
-    check_hresult(d->CreateShaderResourceView(input, nullptr, source.put()));
-    if (sdk) {
-      pass(prep.get(), source.get(), true);
-      auto now = GetTickCount64();
-      auto elapsed = now - last;
-      up::Frame f{c.get(), color.t.get(), depth.t.get(), motion.t.get(),
-                  output.t.get()};
-      f.ms = std::clamp(float(elapsed), 1.f, 100.f);
-      f.reset = !last || elapsed > 100;
-      last = now;
-      if (sdk->dispatch(f)) {
-        pass(resolve.get(), output.srv.get());
-        std::swap(history, color);
-        return;
-      }
-      puts("Dispatch refuse. Repli spatial.");
-      sdk.reset();
-    }
-    pass(spatial.get(), source.get());
+
+struct Window {
+  HWND h{};
+  ~Window() {
+    if (h)
+      DestroyWindow(h);
   }
 };
-int run(bool test, bool amd, const wchar_t *dir) {
-  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  winrt::init_apartment();
-  HWND src = nullptr;
-  if (test) {
-    src = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
-                          WS_POPUP | SS_WHITERECT, 0, 0, 160, 96, nullptr,
-                          nullptr, nullptr, nullptr);
-    ShowWindow(src, SW_SHOWNOACTIVATE);
-    UpdateWindow(src);
-  } else {
-    puts("Prism 0.1 | Placez la fenetre cible au premier plan puis "
-         "Ctrl+Alt+F11. Ctrl+Alt+F12 quitte.");
-    if (!RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                        VK_F11) ||
-        !RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                        VK_F12))
-      return 2;
-    MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-      if (msg.message == WM_HOTKEY) {
-        if (msg.wParam == 2)
-          return 0;
-        src = GetForegroundWindow();
-        break;
+enum class Action { Wait, Quit, Restart };
+enum Key { Stop = 2, Toggle = 1, Mode = 3, Strength = 4 };
+struct Report {
+  unsigned frames = 0, nonBlack = 0, changes = 0;
+  std::array<UINT, 144> previous{};
+  bool sample(Filter &f, bool test) {
+    D3D11_TEXTURE2D_DESC desc;
+    f.screen.t->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    Tex stage;
+    check_hresult(f.d->CreateTexture2D(&desc, nullptr, stage.put()));
+    f.c->CopyResource(stage.get(), f.screen.t.get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    check_hresult(f.c->Map(stage.get(), 0, D3D11_MAP_READ, 0, &m));
+    unsigned lit = 0, delta = 0;
+    for (unsigned y = 0; y < 9; y++)
+      for (unsigned x = 0; x < 16; x++) {
+        auto row = static_cast<BYTE *>(m.pData) +
+                   (2 * y + 1) * desc.Height / 18 * m.RowPitch;
+        auto pixel =
+            reinterpret_cast<UINT *>(row)[(2 * x + 1) * desc.Width / 32] &
+            0xffffff;
+        if ((pixel & 0xf0f0f0) != 0)
+          ++lit;
+        unsigned i = y * 16 + x;
+        if (pixel != previous[i])
+          ++delta;
+        previous[i] = pixel;
       }
-    }
+    f.c->Unmap(stage.get(), 0);
+    if (lit)
+      ++nonBlack;
+    if (frames && delta)
+      ++changes;
+    ++frames;
+    return !test || selftest::match(previous[72], false);
   }
-  if (!src || src == GetConsoleWindow() ||
+};
+
+int session(HWND src, Options &o, Action &action) {
+  bool test = o.test;
+
+  if (!src || !IsWindow(src) || IsIconic(src) || src == GetConsoleWindow() ||
       !cap::GraphicsCaptureSession::IsSupported())
     return 3;
   RECT client{}, bounds{};
@@ -174,9 +73,17 @@ int run(bool test, bool amd, const wchar_t *dir) {
   check_hresult(DwmGetWindowAttribute(src, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds,
                                       sizeof(bounds)));
   MONITORINFO mon{sizeof(mon)};
-  GetMonitorInfoW(MonitorFromWindow(src, MONITOR_DEFAULTTONEAREST), &mon);
+  auto monitor = MonitorFromWindow(src, MONITOR_DEFAULTTONEAREST);
+  if (!GetMonitorInfoW(monitor, &mon))
+    return 4;
   auto r = mon.rcMonitor;
   UINT W = test ? 320 : r.right - r.left, H = test ? 192 : r.bottom - r.top;
+  if (o.upscaleProbe) {
+    W = UINT(client.right) * 3 / 2;
+    H = UINT(client.bottom) * 3 / 2;
+    if (W > 3840 || H > 2400)
+      return 4;
+  }
   Filter f;
   check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
@@ -194,7 +101,9 @@ int run(bool test, bool amd, const wchar_t *dir) {
     puts("Dimensions incompatibles.");
     return 4;
   }
-  f.init(client.right, client.bottom, x, y, W, H, amd, dir);
+
+  f.init(client.right, client.bottom, x, y, W, H, o.sharpness(), o.amd,
+         o.dir.c_str());
   auto dev = f.d.as<IDXGIDevice>();
   winrt::com_ptr<IInspectable> inspect;
   check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev.get(), inspect.put()));
@@ -204,13 +113,14 @@ int run(bool test, bool amd, const wchar_t *dir) {
   auto session = pool.CreateCaptureSession(item);
   session.IsCursorCaptureEnabled(false);
   com_ptr<IDXGISwapChain> swap;
+  Window host;
   HWND overlay = nullptr;
   {
-    overlay = CreateWindowExW(WS_EX_NOACTIVATE | (test ? 0 : WS_EX_TOPMOST) |
-                                  WS_EX_LAYERED | WS_EX_TRANSPARENT |
-                                  WS_EX_TOOLWINDOW,
-                              L"STATIC", L"Prism", WS_POPUP, r.left, r.top, W,
-                              H, nullptr, nullptr, nullptr, nullptr);
+    host.h = overlay = CreateWindowExW(
+        WS_EX_NOACTIVATE | (o.interactive() ? WS_EX_TOPMOST : 0) |
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+        L"STATIC", L"Prism", WS_POPUP, r.left, r.top, W, H, nullptr, nullptr,
+        nullptr, nullptr);
     if (!overlay || !SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA))
       return 5;
     com_ptr<IDXGIAdapter> adapter;
@@ -227,21 +137,54 @@ int run(bool test, bool amd, const wchar_t *dir) {
     sc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     check_hresult(dxgi->CreateSwapChain(f.d.get(), &sc, swap.put()));
   }
+
+  Hint hint;
+  bool indicate = o.interactive();
   session.StartCapture();
-  auto time = GetTickCount64();
+  auto time = GetTickCount64(), start = time;
   int count = 0;
-  bool running = true;
-  while (running && IsWindow(src)) {
+  Report report;
+  bool valid = true;
+  while (IsWindow(src)) {
     MSG msg{};
+    hint.tick();
+    bool stop = false;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-      if (msg.message == WM_HOTKEY && msg.wParam == 2)
-        running = false;
+      if (msg.message == WM_HOTKEY) {
+        if (msg.wParam == Stop) {
+          action = Action::Quit;
+          stop = true;
+          break;
+        }
+        if (msg.wParam == Toggle) {
+          stop = true;
+          break;
+        }
+        if (msg.wParam == Mode) {
+          o.amd = !o.amd;
+          action = Action::Restart;
+          stop = true;
+          break;
+        }
+        if (msg.wParam == Strength) {
+          o.strength = (o.strength + 1) % 4;
+          indicate = true;
+          printf("Nettete %u%%\n", o.strength * 25);
+        }
+      }
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
     }
-    if (!running || (!test && (GetForegroundWindow() != src || IsIconic(src))))
+    if (stop || IsIconic(src) ||
+        (o.interactive() && GetForegroundWindow() != src))
       break;
-    if (GetTickCount64() - time > 5000) {
+    if (o.interactive() &&
+        MonitorFromWindow(src, MONITOR_DEFAULTTONEAREST) != monitor) {
+      action = Action::Restart;
+      break;
+    }
+    if (GetTickCount64() - time > 5000 ||
+        (o.probe && GetTickCount64() - start > 6000)) {
       puts("Capture interrompue.");
       break;
     }
@@ -250,8 +193,11 @@ int run(bool test, bool amd, const wchar_t *dir) {
       Sleep(3);
       continue;
     }
+    // Discard one stale frame without starving the render loop on busy GPUs.
+    if (auto fresh = pool.TryGetNextFrame())
+      frame = std::move(fresh);
     if (frame.ContentSize() != dims) {
-      puts("Taille modifiee. Relancer Prism.");
+      action = Action::Restart;
       break;
     }
     auto access = frame.Surface()
@@ -260,66 +206,155 @@ int run(bool test, bool amd, const wchar_t *dir) {
     Tex input;
     check_hresult(
         access->GetInterface(__uuidof(ID3D11Texture2D), input.put_void()));
-    f.draw(input.get());
+    bool wasSdk = bool(f.sdk);
+    f.draw(input.get(), o.sharpness());
+    if (wasSdk && !f.sdk)
+      indicate = o.interactive();
     time = GetTickCount64();
     ++count;
     Tex back;
     check_hresult(
         swap->GetBuffer(0, __uuidof(ID3D11Texture2D), back.put_void()));
     f.c->CopyResource(back.get(), f.screen.t.get());
-    if (count == 1 && !test)
+    if (count == 1 && test)
+      SetWindowPos(overlay, HWND_BOTTOM, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (count == 1 && o.interactive())
       ShowWindow(overlay, SW_SHOWNOACTIVATE);
     check_hresult(swap->Present(1, 0));
-    if (test) {
-      if (count == 1) {
+    if (indicate) {
+      hint.show(overlay, r, f.sdk ? f.sdk->provider() : nullptr,
+                o.amd && !f.sdk, o.strength * 25, f.size);
+      indicate = false;
+    }
+
+    if (!o.interactive()) {
+      valid = report.sample(f, test) && valid;
+      if (test && count == 1) {
         InvalidateRect(src, nullptr, TRUE);
         UpdateWindow(src);
-        continue;
       }
-      D3D11_TEXTURE2D_DESC desc;
-      f.screen.t->GetDesc(&desc);
-      desc.Usage = D3D11_USAGE_STAGING;
-      desc.BindFlags = 0;
-      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      Tex stage;
-      check_hresult(f.d->CreateTexture2D(&desc, nullptr, stage.put()));
-      f.c->CopyResource(stage.get(), f.screen.t.get());
-      D3D11_MAPPED_SUBRESOURCE m{};
-      check_hresult(f.c->Map(stage.get(), 0, D3D11_MAP_READ, 0, &m));
-      unsigned red = static_cast<BYTE *>(m.pData)[96 * m.RowPitch + 160 * 4];
-      f.c->Unmap(stage.get(), 0);
-      printf("WGC red=%u\n", red);
-      if (red < 185 || (amd && !f.sdk))
-        return 7;
-      break;
+      if (count >= (test ? 2 : 6))
+        break;
     }
   }
   session.Close();
   pool.Close();
-  if (overlay)
-    DestroyWindow(overlay);
-  if (test)
-    DestroyWindow(src);
-  return count < (test ? 2 : 1) ? 6 : 0;
+  if (!o.interactive()) {
+    printf("WGC frames=%u nonblack=%u changing=%u mode=%s\n", report.frames,
+           report.nonBlack, report.changes,
+           f.sdk ? f.sdk->provider() : "spatial");
+    if (test && valid && (!o.amd || f.sdk))
+      valid = selftest::presented(
+                  f, overlay, inspect.as<dx::Direct3D11::IDirect3DDevice>()) &&
+              selftest::verify(f, o.amd, o.dir.c_str());
+    return valid && report.frames == (test ? 2u : 6u) && report.nonBlack &&
+                   (!o.amd || f.sdk)
+               ? 0
+               : 7;
+  }
+  return 0;
+}
+
+int run(Options &o) {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  winrt::init_apartment();
+  Action action = Action::Wait;
+  if (o.probe)
+    return session(o.probe, o, action);
+  if (o.test) {
+    WNDCLASSW fixture{};
+    fixture.hInstance = GetModuleHandleW(nullptr);
+    fixture.lpfnWndProc = DefWindowProcW;
+    fixture.lpszClassName = L"PrismTest";
+    fixture.hbrBackground = CreateSolidBrush(RGB(48, 180, 224));
+    if (!RegisterClassW(&fixture))
+      return 9;
+    Window source;
+    source.h = CreateWindowExW(
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, fixture.lpszClassName, L"",
+        WS_POPUP, 0, 0, 160, 96, nullptr, nullptr, fixture.hInstance, nullptr);
+    if (!source.h)
+      return 9;
+    SetWindowPos(source.h, HWND_BOTTOM, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    UpdateWindow(source.h);
+    return session(source.h, o, action);
+  }
+  puts("PRISM  0.2   /   Ctrl + Alt\nF11  Afficher ou masquer    F12  "
+       "Quitter\nF10  Spatial ou AMD         F9   Nettete");
+  for (auto [id, key] : {std::pair{Toggle, VK_F11},
+                         {Stop, VK_F12},
+                         {Mode, VK_F10},
+                         {Strength, VK_F9}}) {
+    if (!RegisterHotKey(nullptr, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                        key)) {
+      printf("Raccourci indisponible F%d. Fermez toute autre instance.\n",
+             key - VK_F1 + 1);
+      return 2;
+    }
+  }
+  HWND src{};
+  while (action != Action::Quit) {
+    if (action == Action::Wait) {
+      printf("En attente | %s | nettete %u%%\n", o.amd ? "AMD" : "Spatial",
+             o.strength * 25);
+      MSG msg{};
+      if (GetMessageW(&msg, nullptr, WM_HOTKEY, WM_HOTKEY) <= 0 ||
+          msg.wParam == Stop)
+        break;
+      if (msg.wParam == Mode) {
+        o.amd = !o.amd;
+        continue;
+      }
+      if (msg.wParam == Strength) {
+        o.strength = (o.strength + 1) % 4;
+        continue;
+      }
+      src = GetForegroundWindow();
+    } else {
+      Sleep(200);
+      if (!IsWindow(src) || GetForegroundWindow() != src) {
+        action = Action::Wait;
+        continue;
+      }
+    }
+    action = Action::Wait;
+    try {
+      auto code = session(src, o, action);
+      if (code)
+        printf("Fenetre indisponible (%d).\n", code);
+    } catch (winrt::hresult_error const &e) {
+      printf("Capture impossible (%08x).\n", unsigned(e.code().value));
+    }
+  }
+  return 0;
 }
 int wmain(int argc, wchar_t **argv) {
-  bool test = false, amd = false;
+  Options o;
   wchar_t exe[MAX_PATH]{};
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  auto dir = std::filesystem::path(exe).parent_path() / L"amd";
-  for (int i = 1; i < argc; ++i) {
+  o.dir = std::filesystem::path(exe).parent_path() / L"amd";
+  for (int i = 1; i < argc; i++) {
     std::wstring arg = argv[i];
     if (arg == L"--test")
-      test = true;
+      o.test = true;
     else if (arg == L"--amd")
-      amd = true;
+      o.amd = true;
     else if (arg == L"--runtime" && i + 1 < argc)
-      dir = argv[++i];
-    else
+      o.dir = std::filesystem::absolute(argv[++i]);
+    else if ((arg == L"--probe" || arg == L"--probe-150") && i + 1 < argc) {
+      o.upscaleProbe = arg == L"--probe-150";
+      o.probe = reinterpret_cast<HWND>(wcstoull(argv[++i], nullptr, 10));
+      if (!o.probe)
+        return 1;
+    } else
       return 1;
   }
+  if (o.test && o.probe)
+    return 1;
   try {
-    return run(test, amd, dir.c_str());
+    return run(o);
   } catch (winrt::hresult_error const &e) {
     fprintf(stderr, "HRESULT %08x %ls\n", unsigned(e.code().value),
             e.message().c_str());
