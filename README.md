@@ -1,41 +1,46 @@
-[![Prism — Upscaling externe pour les jeux en mode fenêtré](media/cover.png)](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/download/v0.1/prism.mp4)
+<p align="center">
+  <a href="media/prism.mp4"><img src="media/prism.gif" width="800" alt="Prism 0.2 — Agrandissement de 1920 × 1080 à 2880 × 1620 et mode FSR 4.1 expérimental"></a>
+</p>
 
 <div align="center">
 
-**[Télécharger Prism V0.1](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/download/v0.1/Prism-v0.1-win64.zip)**　·　[Voir la vidéo · 12 s](media/prism.mp4)　·　[Notes de version](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/tag/v0.1)
-
-Windows x64　 /　 Direct3D 11 + 12　 /　 MIT
+**[Télécharger Prism 0.2 · Windows x64](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/download/v0.2/Prism-v0.2-win64.zip)**　·　[Vidéo avec son · 7 s](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/download/v0.2/prism.mp4)　·　[Notes de version](https://github.com/Benitoow/FiveM-Legacy-FSR/releases/tag/v0.2)
 
 </div>
 
-# Prism · Une fenêtre à la taille de l’écran
+# Prism · Agrandir une fenêtre de jeu
 
-Prism agrandit la fenêtre active sur son moniteur. Il utilise Windows Graphics Capture, traite les pixels sur le GPU et affiche le résultat dans une seconde fenêtre qui laisse passer les clics. L’exécutable fonctionne séparément du jeu. Il n’installe aucun plugin et n’enregistre aucune image sur disque.
+Prism capture une fenêtre avec Windows Graphics Capture, agrandit son contenu sur le GPU et affiche le résultat sur le même moniteur. Le jeu reste au premier plan. Aucun plugin à installer et aucun fichier à copier dans le jeu.
 
-**Objectif FiveM · compatibilité non vérifiée.** Aucun essai en session multijoueur. La vidéo est une animation explicative. Les tests portent sur une fenêtre artificielle. Les règles du serveur restent applicables. En cas de refus de capture, arrêter. Aucune garantie contre une sanction.
+**La V0.2 permet de masquer la projection, de changer de filtre et de régler la netteté sans relancer Prism.** Un indicateur affiche brièvement le traitement actif et les dimensions. Le mot « Taille native » signifie que la source occupe déjà toute la définition de l’écran.
 
-## Démarrer en trois gestes
+## Premier essai
 
-1. Extraire le ZIP dans un dossier indépendant. Lancer `Prism.exe`. Si le runtime manque, installer le [redistribuable Microsoft Visual C++ x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-2. Passer la fenêtre cible au premier plan. Choisir le mode **fenêtré**, avec une définition inférieure à celle du moniteur. Sur un écran 2880 × 1800, essayer 1920 × 1200.
-3. Appuyer sur <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F11</kbd> pour afficher la sortie. <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F12</kbd> quitte Prism.
+1. Extraire le ZIP dans un dossier indépendant et lancer `Prism.exe`. Si le runtime manque, installer le [redistribuable Microsoft Visual C++ x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+2. Passer le jeu en **mode fenêtré**. Choisir une définition inférieure à celle du moniteur, idéalement au même format. Essayer 1280 × 720 sur un écran 1920 × 1080 ou 1920 × 1200 sur un écran 2880 × 1800.
+3. Revenir au jeu et appuyer sur **Ctrl + Alt + F11**. Le mode spatial est prêt dès le premier lancement.
 
-Changer de fenêtre, minimiser ou redimensionner la source interrompt la session. Relancer Prism pour changer de cible. Le curseur Windows n’est pas capturé. Les coordonnées de souris restent celles du jeu d’origine. Préférer une manette et quitter la projection pour les menus si le pointeur est décalé.
+| Raccourci | Action |
+|---|---|
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F11</kbd> | Afficher la fenêtre active en grand ou arrêter la projection |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F10</kbd> | Basculer entre Spatial et AMD |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F9</kbd> | Faire défiler les niveaux de netteté, 25 %, 50 %, 75 % et 0 % |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F12</kbd> | Quitter Prism |
 
-## Deux traitements
+**Alt + Tab** ou une minimisation arrête la capture. Prism reste disponible. Réactiver la projection avec Ctrl + Alt + F11. Un changement de taille de la capture ou de moniteur déclenche une nouvelle session si la fenêtre conserve le focus.
 
-| | Spatial · par défaut | AMD · expérimental |
-|---|---|---|
-| Commande | `Prism.exe` | `Prism.exe --amd` |
-| Traitement | Échantillonnage bilinéaire et accentuation locale | Estimation du mouvement par blocs et reconstruction via le SDK AMD |
-| Entrées | Image courante | Deux images, profondeur constante, jitter nul |
-| Limites | Texte et HUD également agrandis | Traînées, scintillement, retard possible et coût GPU supérieur |
+Le pointeur Windows reste aux coordonnées d’origine. Pour les menus, masquer la projection si les clics sont décalés. Une manette simplifie l’utilisation. Le plein écran exclusif et le HDR ne sont pas pris en charge.
 
-### Essayer FSR 4.1
+## Quel filtre choisir ?
 
-Prism demande un contexte au [SDK AMD 2.4](https://gpuopen.com/amd-fsr-sdk/). Le fournisseur est choisi par le SDK. Vérifier la ligne `AMD SDK 4.1.2` dans la console. Un autre fournisseur peut être sélectionné. Si l’initialisation ou le dispatch échoue, Prism revient au mode spatial.
+**Spatial** utilise une interpolation bilinéaire et une accentuation limitée par le contraste local pour réduire les halos. Il fonctionne sans DLL AMD. Commencer ici.
 
-Récupérer les deux fichiers du [répertoire signé officiel AMD](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin). Vérifier leurs signatures Authenticode AMD et utiliser un dossier de confiance. Ils sont exclus du ZIP. Ne pas mettre les fichiers dans GTA ou FiveM.
+**AMD expérimental** estime le déplacement entre deux images par blocs de 8 × 8 pixels. Le shader compare plusieurs directions en parallèle, rejette les correspondances peu fiables et remet les vecteurs à zéro après une interruption. La capture contient déjà le HUD. Sans géométrie du moteur, la profondeur est uniforme et le jitter nul. Des traînées restent possibles. Le pont DX11 vers DX12 synchronise le CPU à chaque image et peut réduire le débit.
+
+<details>
+<summary><strong>Installer les composants optionnels de FSR 4.1</strong></summary>
+
+Récupérer les deux fichiers depuis le [dossier officiel signé du SDK AMD 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin). Vérifier les signatures Authenticode AMD. Placer les deux DLL dans un dossier de confiance à côté de Prism. Le ZIP public les exclut.
 
 ```text
 Prism.exe
@@ -44,32 +49,37 @@ amd/
   amd_fidelityfx_upscaler_dx12.dll
 ```
 
-Pour réutiliser un dossier existant, ouvrir PowerShell à côté de Prism.
+Appuyer sur Ctrl + Alt + F10. L’indicateur affiche le fournisseur choisi par le [SDK AMD](https://gpuopen.com/amd-fsr-sdk/). Seule la mention **AMD 4.1.2** confirme cette version. Si le SDK est indisponible ou si le dispatch échoue, Prism revient au mode spatial.
+
+On peut aussi démarrer directement sur AMD en précisant un dossier existant.
 
 ```powershell
 .\Prism.exe --amd --runtime "$HOME\Downloads\AMD-FSR-2.4.0-DX12"
 ```
 
-L’application voit les pixels déjà composés, HUD compris. Le shader recherche les déplacements entre blocs de 8 × 8 pixels dans un rayon de sept pixels par axe. Une surface de profondeur uniforme remplace la géométrie indisponible. Ce compromis ne restitue ni les occultations ni les mouvements exacts du moteur. Aucun gain de FPS mesuré. La synchronisation du pont DX12 peut même réduire le débit.
+</details>
 
-## Résultats reproductibles
+## Ce qui a été testé
+
+Sur une Radeon 890M, Prism a traité des images d’une fenêtre FiveM de **1920 × 1080 vers 2880 × 1620** dans une sortie de diagnostic masquée. Pour chaque mode, six images échantillonnées étaient non noires et les pixels contrôlés ont changé entre les cinq paires successives. Le SDK a annoncé 4.1.2. Aucune image du jeu n’a été sauvegardée. L’animation du README illustre ce format.
+
+**Ce test court ne mesure ni les FPS, ni la latence, ni la qualité visuelle pendant une partie.** La projection plein écran sur FiveM reste à vérifier. Respecter les règles du serveur. En cas de refus de capture, arrêter. Aucune garantie contre une sanction.
+
+<details>
+<summary><strong>Reproduire les tests sans lancer de jeu</strong></summary>
 
 ```powershell
 .\Prism.exe --test
 .\Prism.exe --test --amd
 ```
 
-Sur Radeon 890M, une fenêtre blanche de 160 × 96 est capturée par Windows puis agrandie à 320 × 192. La chaîne DXGI reçoit la sortie et appelle Present avec une fenêtre de destination masquée. Le test relit un pixel de la texture avant affichage.
+Le second test demande les DLL AMD. Les essais utilisent deux petites fenêtres de test et vérifient la couleur après présentation par Windows. Les contrôles GPU couvrent aussi le recadrage des bordures, le centrage des bandes noires de largeur impaire, la netteté et, en mode AMD, une mire en mouvement. Sur la mire translatée de quatre pixels, 8 192 vecteurs intérieurs sur 8 192 correspondaient au déplacement attendu. Ce cas synthétique n’évalue pas les occultations d’une scène réelle.
 
-| Essai | Canal rouge sur 255 | État |
-|---|---:|---|
-| Spatial | 255 | Réussi |
-| SDK AMD 4.1.2 | 253 | Réussi |
-| Plein écran visible, mouvement réel et latence FiveM | — | À vérifier |
+Pour diagnostiquer une fenêtre autorisée, `--probe` suivi de son identifiant de fenêtre Windows en décimal traite six images aux dimensions du moniteur. `--probe-150` demande une sortie à 150 % de la source, limitée à 3840 × 2400. Ajouter `--amd` pour tester le SDK. Ces modes ne projettent rien sur le bureau. Ils relisent une texture GPU et comparent 144 échantillons par image en mémoire. Les compteurs de variation ne permettent pas de mesurer la fluidité.
 
-Ces contrôles détectent une sortie noire et vérifient le chemin GPU. Une mire blanche ne permet pas de juger les mouvements. La prise en charge du HDR et du plein écran exclusif reste hors périmètre.
+</details>
 
-## Compiler
+## Compiler sous Windows
 
 Visual Studio 2022 C++ x64 avec MASM, SDK Windows 10.0.26100 avec C++/WinRT et FXC, Python 3.9+, CMake 3.24+ et Git. La configuration télécharge cinq en-têtes AMD vérifiés par SHA-256. Le sous-module fournit le compilateur de permutations FSR 2.
 
@@ -81,6 +91,8 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --target Prism
 .\build\external-bin\Release\Prism.exe --test
 ```
+
+Le GIF et le MP4 sont générés par `python tools/motion.py` avec Pillow, NumPy, imageio-ffmpeg et la police Bahnschrift de Windows.
 
 [Capture Windows et présentation](external/main.cpp) · [Filtres GPU](external/filter.hlsl) · [Pont SDK](upscale/sdk.cpp) · [Animation](tools/motion.py)
 
