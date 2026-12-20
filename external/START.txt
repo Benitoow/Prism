@@ -1,0 +1,18 @@
+PRISM 0.1  /  WINDOWS X64
+
+Extraire dans un dossier indépendant. Aucun fichier dans le jeu.
+1. Lancer Prism.exe puis sélectionner la fenêtre à agrandir.
+2. Ctrl + Alt + F11 démarre la projection.
+3. Ctrl + Alt + F12 quitte Prism.
+
+Privilégier le mode fenêtré et une manette. Les clics restent aux coordonnées
+d'origine. Le changement de fenêtre ou de taille termine la session.
+
+Mode expérimental dans PowerShell
+.\Prism.exe --amd --runtime "$HOME\Downloads\AMD-FSR-2.4.0-DX12"
+
+Utiliser exclusivement les deux DLL signées du SDK AMD officiel.
+La console indique la version du fournisseur ou le repli spatial.
+Aucun test FiveM. Vérifier les règles du serveur avant utilisation.
+
+https://github.com/Benitoow/FiveM-Legacy-FSR
