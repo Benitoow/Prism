@@ -1,28 +1,30 @@
-# Architecture et invariants
+# Architecture
 
-## Entrée
+## Prism
 
-`core/exports.txt` fixe les 51 couples nom/ordinal du poste de référence. CMake génère le DEF et les relais MASM x64. Les registres d’arguments sont préservés pendant la résolution et le saut final réutilise la pile de l’appelant. Deux fonctions de création typées passent par C++. La résolution paresseuse hors DllMain ouvre System32 par chemin absolu. Une bibliothèque voisine facultative fournit seulement ses exports disponibles.
+1. [main.cpp](../external/main.cpp) registers global hotkeys and selects the foreground HWND. Windows Graphics Capture supplies a two-frame BGRA pool on a hardware D3D11 device. The client origin comes from DWM bounds. Ignore stale frames when a newer frame is ready.
+2. [filter.h](../external/filter.h) fits the client to the monitor without stretching. The spatial shader clamps sampling to the client rectangle and limits local contrast enhancement. It initializes the entire canvas including asymmetric padding.
+3. [filter.hlsl](../external/filter.hlsl) estimates motion on 8 × 8 tiles. Nine candidate offsets are evaluated in parallel at steps 4, 2 and 1 using 16 luma samples per tile. Reject high residuals, favor stationary detail and clear history after gaps over 100 ms. The temporal path approximates linear color by squaring RGB and reverses it after dispatch. Depth stays at 0.5 and jitter at zero.
+4. The output texture is copied to a click-through, non-activating DXGI window. An independent status window disappears after 1.8 seconds. Loss of focus stops projection. Tests recapture a controlled window through the compositor. Diagnostic probes use a hidden destination and sample the texture directly.
 
-L’option Observe construit des wrappers propriétaires des références reçues. Le générateur Python extrait les signatures du SDK Windows local. Les méthodes ordinaires délèguent à l’objet initial. Les requêtes pour les interfaces étendues passent à l’objet réel et peuvent échapper à l’observation. Ne pas supposer une identité COM unique entre toutes les interfaces. Seule la création combinée donne accès à Present. Hypothèse de travail, un contexte immédiat et une chaîne principale pilotés par le même thread.
+## DX12 bridge
 
-## Chronologie d’une image
+[The SDK backend](../upscale/sdk.cpp) creates DX12 on the DX11 adapter. Four shared textures use NT handles. A shared DX12 fence opens in DX11.
 
-1. `VSSetConstantBuffers` identifie un candidat déjà lié par slot et taille. `Map(WRITE_DISCARD)` fournit un tampon temporaire uniquement pour la cible validée. `Unmap` transfère les données. `UpdateSubresource` copie les mises à jour complètes, sans modifier la source.
-2. Capturer vue et projection initiales, matrices ligne, vecteurs à gauche. Halton bases 2 et 3, indice 1 à N, N = max(16, plancher(8 × ratio²)). La projection reçoit les décalages de clip proportionnels à w, X positif à droite, Y positif vers le bas en pixels. La première image reste sans jitter.
-3. `OMSetRenderTargets` observe un couple couleur/profondeur de taille interne puis une cible native sans DSV. `PSSetShaderResources` doit référencer la même couleur. `Draw` recontrôle source, destination, taille, nombre de sommets, ratio et disponibilité de la caméra. Le jeu reste maître du HUD.
-4. `compose/pipeline.cpp` réserve profondeur R32_FLOAT, mouvement R16G16_FLOAT et sortie RGBA16F. L’inverse de la matrice vue-projection courante non décalée et la précédente reprojettent le pixel. Le shader retire le jitter des coordonnées courantes. Mouvement = (UV précédente − UV courante) × taille interne. Les backends utilisent une échelle (1,1). Un historique invalide reprend la matrice actuelle.
-5. `compose/pass.cpp` échange l’état D3D11.1, exécute le compute puis le backend ou la vue demandée et restitue l’état. Le résultat intermédiaire est copié vers la destination seulement après réussite. Sinon le Draw initial est transmis. Une perte de passe invalide l’historique. Une erreur de préparation ou de dispatch bloque les essais jusqu’au redimensionnement.
-6. Present traite les fronts de touches et libère les références capturées. ResizeBuffers détruit les textures et le backend avant la redéfinition des dimensions.
+- DX11 copies three inputs, signals 2n−1 and flushes.
+- DX12 waits, transitions COMMON to compute read or UAV, dispatches, restores COMMON and signals 2n.
+- The CPU waits for allocator reuse. DX11 waits on 2n and copies the result. This serializes frames and needs profiling.
 
-## Deux moteurs
+The SDK selects a provider. ffxQueryGetProviderVersion returns its name. Prism falls back to spatial processing on SDK initialization or dispatch failure.
 
-Le fork FSR 2 gère un contexte, sa mémoire temporaire et ses permutations FXC. Le backend SDK crée le périphérique DX12 sur l’adaptateur DXGI de DX11. Quatre textures DX11 avec handles NT sont ouvertes dans DX12. Le fence DX12 partagé est ouvert dans DX11.
+## Separate offline proxy
 
-Ordre GPU pour la trame n, avec deux valeurs croissantes par trame.
+CMake generates x64 MASM relays and a DEF from 51 names and ordinals. Relays preserve argument registers and the caller stack. Two typed creation functions lazily resolve System32 outside DllMain. An optional adjacent library can override individual exports.
 
-- DX11 copie les trois entrées, signale 2n−1 et vide sa file.
-- DX12 attend, passe de COMMON à lecture compute ou UAV, exécute le dispatch, revient à COMMON et signale 2n.
-- Le CPU attend la fin avant réutilisation de l’allocateur. DX11 attend 2n et copie le résultat. Cette sérialisation simplifie la durée de vie mais limite le débit.
+Python generates forwarding methods from Windows SDK headers. Base interfaces use wrappers and extended queries may expose real objects. Assume a single immediate context and combined swapchain creation. Present handles keys and drops frame references. ResizeBuffers releases the pipeline.
 
-Le SDK choisit automatiquement une implémentation. `ffxQueryGetProviderVersion` identifie la version effective. Un échec du dispatch conserve le dessin initial. Le module ne lit aucune structure interne du jeu.
+VSSetConstantBuffers selects an already bound candidate. Map WRITE_DISCARD uses shadow memory transferred at Unmap. Full UpdateSubresource calls use a copy. Capture row-vector view and projection before applying Halton bases 2 and 3, with max(16, floor(8 × ratio²)) phases. The first frame has no jitter.
+
+OMSetRenderTargets tracks a color/depth pair and then a native target without depth. Recheck the PS input and Draw geometry. Reproject unjittered positions from depth using inverse current and previous view-projection. Motion is previous UV minus current UV times input size, in pixels.
+
+The composition pass isolates D3D11.1 state and writes an intermediate RGBA16F target before copying on success. A missed pass invalidates history. Failure forwards the original draw but cannot undo projection changes already consumed. Game validation remains disabled.

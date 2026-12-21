@@ -1,8 +1,12 @@
-# Prochaines étapes
+# Roadmap
 
-1. **Captures Legacy hors ligne.** Remplir la fiche [RenderDoc](RENDERDOC-GUIDE.md). Confirmer l’API utilisée pour créer la swapchain. Si création séparée, concevoir une interception DXGI compatible avec le proxy autorisé. Vérifier les interfaces COM demandées et la stabilité de leur identité.
-2. **Reproduction minimale.** Adapter le banc aux formats et à l’ordre réels. Ajouter un discriminant de shader et des tests négatifs sur les ombres, reflets, menus et Draw répétés. Exiger zéro substitution en cas d’ambiguïté.
-3. **Caméra et HUD.** Confirmer plans, FOV, mouvement, reset lors des coupures et maintien du HUD natif. Contrôler les changements de ratio et éviter toute injection lorsqu’une passe risque de disparaître. Traiter le Z inversé et les formats de sortie si nécessaire.
-4. **Objets mobiles.** Évaluer les vitesses du flou de mouvement ou dériver un masque réactif. Tester piétons, voitures, particules, pluie et végétation. Comparer les traînées avec les deux moteurs.
-5. **Coût réel.** Profiler le temps GPU par passe et les copies, le temps CPU et les pics mémoire. Comparer natif, FSR 2, fournisseur SDK et différents ratios sur la même séquence. Mettre en cache états, vues et shaders. Envisager une rotation des ressources et une attente bornée avec gestion de perte du périphérique.
-6. **Distribution éventuelle.** Vérifier les licences, la politique Cfx.re du moment et les interactions avec d’autres proxies. Aucun déploiement multijoueur prévu.
+## Prism
+
+1. Measure end-to-end latency and GPU time at equal output sizes. Separate capture, processing, synchronization and presentation costs.
+2. Check motion on scrolling text, thin geometry, occlusions and camera cuts. Compare both filters using identical inputs.
+3. Test focus transitions, display changes, high DPI and cursor alignment. Evaluate HDR separately.
+4. Profile allocator waits and texture copies before introducing multiple frames in flight.
+
+## Offline research
+
+Follow the [RenderDoc guide](RENDERDOC-GUIDE.md). Reproduce the observed formats and ordering in the fixture. Add negative cases for shadows, reflections, menus and duplicate draws. Resolve COM identity, separate swapchain creation, reversed Z and camera resets before enabling any game signatures. Investigate object velocity or a reactive mask. No multiplayer deployment of the proxy is planned.

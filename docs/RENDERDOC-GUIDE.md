@@ -1,51 +1,37 @@
-# Identifier la passe dans GTA V Legacy
+# Offline RenderDoc checklist
 
-Objectif de la première session, obtenir une fiche reproductible de la chaîne de rendu. Laisser `validated=false` et `Jitter=0`. Les valeurs de `tests/fixture.h` appartiennent exclusivement au banc artificiel.
+Use only authorized GTA V Legacy Story Mode sessions offline. Never attach RenderDoc to FiveM, GTA Online or protected sessions. Stop if capture is blocked. Remove the research proxy first. Keep validated false and Jitter=0. Fixture values are synthetic.
 
-## 1. Capturer une référence
+## Start with the repository fixture
 
-1. Utiliser uniquement une installation Legacy autorisée en mode histoire hors ligne. Retirer le proxy avec le script de désinstallation s’il a été installé. Aucun essai dans FiveM, GTA Online ou sur serveur. Si la capture est interdite ou bloquée par une protection, arrêter.
-2. Relever build, pilote, API DX11, définition de sortie, facteur de rendu et anticrénelage. Choisir 1920 × 1200, sans MSAA, avec un facteur interne inférieur à 1 si disponible. Garder la mini-carte visible. Se placer devant une grille, du feuillage et une rue avec circulation.
-3. Dans [RenderDoc](https://github.com/baldurk/renderdoc), utiliser Launch Application et sélectionner l’exécutable Legacy et son répertoire si le lancement officiel le permet. Attendre la scène jouable. Vérifier la détection D3D11 et la touche de capture affichée. Capturer une image, ouvrir la vignette et enregistrer le fichier RDC localement.
-4. Capturer une seconde image immobile, une autre en panoramique, puis une avec le HUD désactivé. Refaire le test à une seconde échelle. Noter les différences. Les identifiants de ressource et numéros d’événement ne sont valides que dans leur capture.
+Install RenderDoc x64 and rebuild with tools/build.ps1. Run tools/capture-fixture.ps1. It launches only the synthetic WARP program, writes a fresh capture under build/captures and checks XML dispatch events. Inspect compute dispatches rather than the backbuffer thumbnail because the result is off-screen.
 
-## 2. Partir de la sortie et remonter
+## Establish a baseline
 
-Dans Event Browser, aller au dernier Present. Examiner dans Texture Viewer le backbuffer avant et après les derniers Draw. Utiliser Pixel History sur un pixel de la mini-carte puis sur un pixel de rue. Identifier le premier dessin de l’interface et la dernière image complète sans interface. La comparaison avec le HUD masqué permet de rejeter les effets de post-traitement.
+Record game version, driver, DX11, output resolution, scaling and antialiasing. Try 1920 × 1200 with MSAA off, a lower internal scale, visible minimap, fences, foliage and traffic.
 
-Remonter les producteurs de la couleur par Resource Inspector et Pipeline State. Chercher une passe dont la source PS a les dimensions internes et la cible OM la définition de sortie. Confirmer le changement de dimensions avec la seconde échelle. Consigner le type de commande, le nombre de sommets ou d’indices, le premier sommet, le viewport, le scissor, les formats de ressource et de vue, le slot tN du PS et l’identifiant du shader. Vérifier si plusieurs dessins correspondent. En cas d’ambiguïté, ajouter un critère spécifique avant toute substitution.
+If official launch permits it, use [RenderDoc](https://github.com/baldurk/renderdoc) Launch Application with the Legacy executable and working directory. Confirm D3D11 and the displayed capture key. Save captures locally while still, panning and with the HUD hidden. Repeat at a second ratio. Resource and event IDs are capture-specific.
 
-Si la source provient d’un autre rendu que celui qui écrit la profondeur, relever les deux événements et adapter `targets`. Le prototype suppose actuellement une texture couleur commune. Une cible UNORM, sRGB ou HDR codée différemment exige une conversion explicite avant composition.
+## Trace the final image
 
-## 3. Trouver la profondeur et le mouvement
+Start at Present in Event Browser. Inspect the backbuffer before and after the last draws. Compare Pixel History on the minimap and road. Identify the first UI draw and last complete frame without UI. Compare the HUD-free capture to reject postprocessing false positives.
 
-- Ouvrir un Draw de géométrie opaque. Dans OM, inspecter la DSV et sa texture. Afficher le canal profondeur, ajuster la plage et vérifier que les silhouettes coïncident avec la couleur. Relever le clear et la fonction de comparaison. Un clear à zéro et un test GREATER suggèrent un Z inversé. Confirmer sur plusieurs distances.
-- Vérifier le nombre d’échantillons, les niveaux, la famille typeless, la disponibilité d’une SRV et le dernier événement avant effacement. Le prototype accepte une copie R32 simple. D24S8, MSAA et Z inversé exigent du travail supplémentaire.
-- Examiner les entrées de la passe de flou de mouvement, activer puis désactiver le flou. Chercher deux canaux dont les voitures varient même caméra fixe. Mesurer signe, unités, échelle et présence de jitter. Sans vitesse fiable, prévoir un masque réactif et documenter les traînées.
+Follow producers in Resource Inspector and Pipeline State. Check that the PS input changes with internal resolution while the OM target stays native. Record draw type, counts, first vertex, viewport, scissor, resource and view formats, PS slot and shader identity. Require a unique match.
 
-## 4. Identifier les matrices
+If color and depth come from separate passes, record both and adapt the capture logic. UNORM, sRGB and HDR may need explicit conversion.
 
-Dans Pipeline State → VS → Constant Buffers, ouvrir les bN d’un objet opaque. Comparer plusieurs objets à caméra fixe, puis le même décor après rotation et translation. Écarter les matrices qui changent par objet. Repérer le terme de perspective et les coefficients liés au FOV. Vérifier l’ordre des multiplications dans le shader et tester la projection de plusieurs points.
+## Depth and motion
 
-Pour chaque candidat, noter la taille totale en octets, les offsets en octets des deux blocs 4 × 4, la transposition, les plans proche et lointain, le FOV vertical, la convention de profondeur et l’unité de distance. Rechercher la dernière mise à jour avant le Draw. Noter Map, Unmap ou UpdateSubresource et la position de VSSetConstantBuffers. Si l’écriture précède la liaison, cette version ne la reconnaîtra pas. Prévoir un suivi des buffers identifiés avant de poursuivre.
+Inspect the opaque geometry DSV. Adjust depth display range and compare silhouettes. Check clear values, comparison function and distances for reversed Z. Record typeless family, samples, mips, SRV availability and last event before clearing. The fixture assumes a simple R32 copy. D24S8 and MSAA require changes.
 
-## 5. Reporter les observations
+Compare motion blur on and off. Look for two channels moving with cars under a static camera. Measure sign, units, scale and jitter. Without reliable velocity, plan a reactive mask and evaluate trails.
 
-| Champ de [gta5_signatures.h](../capture/gta5_signatures.h) | Preuve attendue |
-|---|---|
-| renderW, renderH | Taille réelle de la scène, sans compter les marges éventuelles |
-| color, depth | Formats RTV et DSV observés, distincts des formats de stockage |
-| vsSlot, bytes, offset, viewOffset | Index bN, taille, offsets projection et vue |
-| nearZ, farZ, fov | Plans et angle vertical en radians confirmés par reprojection |
-| srvSlot, vertices | Slot tN et taille du Draw unique avant HUD |
-| validated | Laisser faux tant que les hypothèses du code divergent des captures |
+## Camera buffers
 
-Ajouter dans ce même fichier les discriminants manquants, notamment l’identité du shader si nécessaire. Pour DrawIndexed ou Dispatch, adapter le wrapper et étendre la scène synthétique avant de changer le verrou. Ne jamais utiliser un numéro d’événement RDC comme signature.
+Compare VS constant buffers across objects and camera poses. Reject per-object transforms. Verify perspective and FOV coefficients, multiplication order and transposition by projecting several points. Record byte counts, view and projection offsets, near/far planes, vertical FOV and distance units. Trace Map, Unmap, UpdateSubresource and VSSetConstantBuffers. Writes before binding require additional tracking.
 
-## 6. Contrôler la régression
+## Report and retest
 
-Recompiler et exécuter CTest. Comparer d’abord sans proxy, puis en transmission, puis avec Observe uniquement. Après validation complète, commencer sans jitter. Avec F8, vérifier couleur sans HUD, profondeur alignée et mouvement gris neutre à caméra fixe. Un panoramique doit donner le sens précédent moins courant. Tester ensuite F9, F10, resize, menus et changement de caméra. Vérifier la netteté du texte du HUD par comparaison de captures. Activer le jitter en dernier, contrôler les lignes fines et les objets mobiles. Au premier artefact, revenir à la transmission directe.
+Update [gta5_signatures.h](../capture/gta5_signatures.h) with renderW/renderH, color/depth view formats, vsSlot, bytes, offset, viewOffset, nearZ, farZ, fov, srvSlot and vertices. Add shader discrimination where needed. Never use capture event IDs as signatures. Extend the wrappers and tests for DrawIndexed or Dispatch before changing the gate.
 
-## Vérification préalable sur la scène du dépôt
-
-Après installation de RenderDoc x64 et reconstruction avec `tools/build.ps1`, lancer `./tools/capture-fixture.ps1`. Le script copie uniquement le banc de test dans un sous-dossier neuf de `build/captures`, lance ce programme sous RenderDoc et vérifie que la conversion XML contient des appels Dispatch. Le banc utilise WARP et FSR 2.2. Ouvrir le RDC dans qrenderdoc et examiner les dispatchs plutôt que la vignette du backbuffer, car le résultat est copié dans une texture hors écran. Aucun processus de jeu n’est ciblé.
+Rebuild and run CTest. Compare clean, forwarding and observation modes. Verify pre-HUD color, depth alignment, neutral static motion and previous-minus-current direction. Test menus, resize, camera changes and HUD sharpness. Evaluate jitter last. Return to forwarding at the first artifact.

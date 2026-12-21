@@ -1,46 +1,29 @@
-# Bilan du 20 décembre 2026
+# Verification record
 
-**Compile en Release x64. 10 tests CTest réussis avec les DLL optionnelles. Non vérifié en jeu.** La DLL produite est `build/Release/d3d11.dll`. Les signatures de GTA V sont désactivées. Aucune installation dans GTA V ou FiveM.
+Prism and the offline research proxy are distinct targets. See the [README](README.md) for user-facing instructions.
 
-## Compilation vérifiée
+## Prism
 
-MSVC 19.44.35207, Windows SDK 10.0.26100.0, CMake 3.31.6, générateur Visual Studio 17 2022. Compilation du proxy, des wrappers, des shaders FXC, de FSR 2.2 DX11 et du backend SDK 2.4 DX12. Le fork émet des avertissements X3078, X3203 et C4190 et une dépréciation CMake CMP0116. Aucune erreur de build.
+Release x64 built on MSVC 19.44, Windows SDK 10.0.26100.0 and CMake 3.31.6. All 12 CTest cases passed with the optional AMD runtime on a Radeon 890M. The FSR 2 fork emits C4190, X3078 and X3203 warnings and a CMP0116 deprecation notice.
 
-## Tests hors jeu
-
-Reproduction et prérequis dans le [README](README.md). Trois tests matériels sont ajoutés avec `-AmdRuntime`. Journal local généré par CTest dans `build/Testing/Temporary/LastTest.log`.
-
-| Test | Observation |
+| Test | Scope |
 |---|---|
-| temporal | Tests unitaires Halton, périodes, injection bornée, identité, translation et perspective |
-| proxy_system | 51 noms et ordinaux, création WARP, conversion DXGI, buffer dynamique |
-| proxy_observe | Même scénario avec wrappers activés |
-| proxy_chain | Une DLL factice fournit un export et laisse les autres à System32 |
-| fsr2_warp | Deux dispatchs FSR 2.2 sous WARP, relecture FP16 et redimensionnement |
-| sdk_hardware | Aller-retour DX11/DX12, textures NT et fence, fournisseur 4.1.2, 128 × 72 → 256 × 144 |
-| sdk_1200 | Fournisseur 4.1.2, 1280 × 800 → 1920 × 1200, rouge FP16 0x37f4 sur gris 0,5 |
-| sdk_1800 | Fournisseur 4.1.2, 1920 × 1200 → 2880 × 1800, rouge FP16 0x37f2 sur gris 0,5 |
-| synthetic_draw | Scène WARP avec signatures fictives, Map et UpdateSubresource, jitter, Draw, désactivation, Present et ResizeBuffers |
-| install_restore | Dossier temporaire, sauvegarde, refus de double installation, restauration et conservation de l’INI modifié |
+| prism_spatial | Capture and presentation, edge crop, odd letterbox padding and sharpness |
+| prism_amd | Compositor readback, SDK dispatch, four-pixel motion and history reset |
+| sdk_hardware, sdk_1200, sdk_1800 | DX11/DX12 sharing and FP16 readback at 256 × 144, 1920 × 1200 and 2880 × 1800 |
+| temporal | Halton sequence, phase count, bounded projection writes and reprojection |
+| proxy_system, proxy_observe | 51 names and ordinals, WARP creation, DXGI conversion and dynamic buffers |
+| proxy_chain | Single-export test library with system fallback |
+| fsr2_warp | Native FSR 2 dispatch and resize |
+| synthetic_draw | Synthetic camera updates, draw substitution, disable, present and resize |
+| install_restore | Temporary fixture, backup, double-install refusal and restoration |
 
-Les tests des deux moteurs exercent aussi les vues couleur, profondeur, mouvement et témoin de jitter. Ils contrôlent un échantillon de sortie et la restauration de la topologie. Machine matérielle, Ryzen AI 9 HX 370, AMD Radeon 890M, pilote Windows 32.0.32031.5009. Le fournisseur 4.1.2 est confirmé par l’API. Le type exact de modèle INT8 est déduit de la documentation AMD.
+The hardware tests reported SDK provider 4.1.2 on Ryzen AI 9 HX 370, Windows driver 32.0.32031.5009. The 1200p and 1800p gray samples returned FP16 red 0x37f4 and 0x37f2. The exact model is inferred from AMD documentation.
 
-## Partiel ou non vérifié
+A separate short external FiveM probe produced six changing frames per mode at 150% scaling. Performance, latency and prolonged visible gameplay remain unverified. No server approval is implied.
 
-- **Intégration Legacy bloquée par les signatures inconnues.** Seul le banc synthétique utilise des signatures actives. Aucun test de rendu GTA, de HUD, de FPS, de qualité temporelle ou de stabilité longue durée.
-- Seule la création combinée expose directement la swapchain aux wrappers. Les requêtes d’interfaces étendues peuvent les contourner. Un appel de test initial à un export interne a planté avec un prototype supposé. Les 51 exports ne sont pas tous vérifiés fonctionnellement.
-- Pas de vitesse propre aux objets, de masque réactif, de MSAA, de gestion complète des changements de caméra ou de Z inversé. Le jitter reste désactivé. Un échec après injection ne peut annuler les dessins déjà émis.
-- Aucune validation de FSR 3.1 sur un autre GPU, du chaînage réel ReShade/ENB, ni d’une autorisation FiveM. Le pont synchronise le CPU et ne constitue pas un benchmark.
+## Legacy research
 
-## TODO exacts de capture/gta5_signatures.h
+No live GTA V Legacy proxy test. Extended COM identity, separately created swapchains, real object velocities, reversed depth, MSAA, ReShade and ENB remain unverified. The initial undocumented export test failed with an assumed signature. Export table parity does not guarantee every call works.
 
-- À VALIDER RENDERDOC — dimensions internes, ratio et changements de résolution
-- À VALIDER RENDERDOC — vue couleur avant HUD et espace colorimétrique
-- À VALIDER RENDERDOC — DSV, SRV compatible, MSAA et Z inversé
-- À VALIDER RENDERDOC — slot VS, taille, orientation et offsets de projection et de vue
-- À VALIDER RENDERDOC — plans de coupe, FOV vertical en radians et unité du monde
-- À VALIDER RENDERDOC — source PS, shader, Draw ou DrawIndexed et destination native
-- À VALIDER RENDERDOC — vitesse des objets, voitures et piétons ou masque réactif
-- À VALIDER RENDERDOC — ordre, unicité et historique sur plusieurs trames avant activation
-
-**Prochain contrôle** · Suivre le [guide RenderDoc](docs/RENDERDOC-GUIDE.md) sur une session histoire hors ligne sans proxy, puis reproduire les observations dans le test avant de toucher à `validated`. Voir la [feuille de route](docs/ROADMAP.md).
+The authoritative RenderDoc checklist is in [gta5_signatures.h](capture/gta5_signatures.h). Follow the [capture guide](docs/RENDERDOC-GUIDE.md) before considering any change to the validation gate.

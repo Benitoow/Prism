@@ -1,11 +1,10 @@
-# Décisions du 20 décembre 2026
+# Engineering decisions
 
-- Travail solo, dépôt initialement vide. Aucune installation réelle, aucun lancement du jeu, aucune publication distante. La branche locale est main.
-- L’hypothèse initiale sur RDNA 3.5 est dépassée pour le HX 370. La [liste AMD](https://gpuopen.com/amd-fsr-sdk/) inclut la famille Ryzen AI 9 300 et la requête du fournisseur sur cette machine renvoie 4.1.2. Aucune généralisation aux autres APU.
-- Le fork contient réellement un backend DX11. Il reste le choix par défaut. Le pont SDK a été poussé jusqu’au dispatch pour pouvoir vérifier le modèle sélectionné. Les DLL de distribution restent hors dépôt. Les cinq en-têtes sont épinglés avec empreintes dans `upscale/headers.txt`.
-- Les DLL AMD testées proviennent du [tag v2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin). Authenticode valide, signataire Advanced Micro Devices. SHA-256 du loader `E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB` et de l’effet `AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE`.
-- Les wrappers sont générés depuis les déclarations du SDK local avec Python. Aucun changement de vtable du jeu. L’observation est facultative vu les limites d’identité COM. Les exports proviennent de System32 sur ce Windows x64. Comparer la table avant de viser une autre version de Windows.
-- Le test d’un appel supposé de D3DPerformance_GetStatus a provoqué une violation d’accès. Sa signature n’a pas été établie. Le contrôle fonctionnel de relais utilise désormais CreateDirect3D11DeviceFromDXGIDevice avec un vrai périphérique. Les exports internes ne sont pas tous appelés.
-- Les presets filtrent un ratio existant. Changer les dimensions internes à l’aveugle serait destructeur pour les autres passes. Le verrou de compilation et le jitter désactivé évitent de supposer le format des matrices.
-- Un seul jeu de ressources partagées et une attente CPU garantissent la réutilisation simple de l’allocateur. Optimisation après profilage. Les shaders et vues de diagnostic sont recréés à chaque invocation du prototype.
-- Formats prudents pour le banc, couleur linéaire RGBA16F, Z conventionnel, matrices ligne, mouvement en pixels internes et unité du monde supposée métrique. Ces hypothèses restent à confirmer pour le jeu. Aucun overlay texte, le journal suffit pour les touches.
+- Keep Prism independent of game files, hooks and internal memory. The offline proxy is a separate research target.
+- [AMD SDK 2.4](https://gpuopen.com/amd-fsr-sdk/) lists Ryzen AI 9 300 support. The local HX 370 returned 4.1.2. Do not generalize to all integrated GPUs.
+- Pin five headers with SHA-256 in upscale/headers.txt. Keep runtime DLLs external. Both tested binaries had valid Advanced Micro Devices signatures from the [official release](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin).
+- Tested loader SHA-256 `E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB`. Tested effect SHA-256 `AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE`.
+- Keep one shared resource set and a CPU wait until profiling justifies more complexity. External motion estimation lacks real depth and object velocity.
+- The native DX11 fork is available for offline work. Generate wrappers from local SDK declarations without editing game vtables. Validate the system export table on other Windows versions.
+- An early D3DPerformance_GetStatus call with an assumed prototype crashed. Use CreateDirect3D11DeviceFromDXGIDevice with a real device for functional forwarding tests.
+- Presets filter existing ratios. Linear RGBA16F, conventional Z, row matrices, metric world units and internal-pixel motion are synthetic assumptions. Keep jitter and the validation gate disabled until verified.
