@@ -22,6 +22,20 @@ The hardware tests reported SDK provider 4.1.2 on Ryzen AI 9 HX 370, Windows dri
 
 A separate short external FiveM probe produced six changing frames per mode at 150% scaling. Performance, latency and prolonged visible gameplay remain unverified. No server approval is implied.
 
+## Go version in progress
+
+Built with Go 1.27.5 and checked on the same Radeon 890M at 120 Hz with driver 32.0.32031.5009. All checks use generated images. FiveM, the hotkeys, the status window and long sessions remain untested.
+
+| Check | Result |
+|---|---|
+| Self-test with and without AMD files, Direct3D validation on | Passed |
+| Created image against the real one, 1920 × 1200, five scenes | Prism 45.7, 37.9, 37.7, 37.7 and 30.7 dB. AMD FG 3.1.6 30.9, 29.2, 35.2, 30.7 and 32.2 dB |
+| GPU time per captured image, 1920 × 1200 to 2880 × 1800 | Spatial with Prism FG 2.5 ms, spatial with AMD FG 7.4 ms |
+| Images on screen from a window at 30, 40, 50 and 60 fps | 60, 80, 100 and 119 per second |
+| Delay after the original window | One refresh. With frame generation 17 ms at 30 to 50 fps and 25 ms at 60 fps |
+
+The live test ended without output twice. Fourteen further runs did not reproduce it.
+
 ## Legacy research
 
 No live GTA V Legacy proxy test. Extended COM identity, separately created swapchains, real object velocities, reversed depth, MSAA, ReShade and ENB remain unverified. The initial undocumented export test failed with an assumed signature. Export table parity does not guarantee every call works.

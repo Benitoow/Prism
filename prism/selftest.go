@@ -1,0 +1,360 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"unsafe"
+)
+
+// The self-test uses its own small windows and generated images. It never
+// touches a game.
+
+const fixtureClass = "PrismFixture"
+
+var createBrush = gdi32.NewProc("CreateSolidBrush")
+
+// newFixture opens a plain window behind every other one.
+func newFixture(width, height int32) hwnd {
+	brush, _, _ := createBrush.Call(rgb(48, 180, 224))
+	newClass(fixtureClass, defaultProcedure.Addr(), brush)
+	window := newWindow(fixtureClass, 0, rect{0, 0, width, height}, 0)
+	setWindowPos.Call(uintptr(window), windowBottom, 0, 0, 0, 0, placeQuietly|placeVisible)
+	updateWindow.Call(uintptr(window))
+	return window
+}
+
+// selfTest checks capture, scaling, motion and presentation on this computer.
+func (a *app) selfTest() error {
+	g, err := a.device()
+	if err != nil {
+		return err
+	}
+	fmt.Println(g.name, " ", g.driver)
+	steps := []struct {
+		name string
+		run  func() (string, error)
+	}{
+		{"window to screen", a.testProjection},
+		{"borders and sharpness", func() (string, error) { return testScaling(g) }},
+		{"frame generation", func() (string, error) { return testGeneration(g, a.api, generatePrism) }},
+	}
+	if a.upscale > 0 || a.generate == generateAMD {
+		if a.api == nil {
+			return a.missing
+		}
+		steps = append(steps, struct {
+			name string
+			run  func() (string, error)
+		}{"motion for AMD", func() (string, error) { return testVectors(g, a.api) }})
+		for i, version := range a.api.upscalers {
+			steps = append(steps, struct {
+				name string
+				run  func() (string, error)
+			}{"FSR " + version.name, func() (string, error) { return testUpscaler(g, a.api, i+1) }})
+		}
+		if len(a.api.generators) > 0 {
+			steps = append(steps, struct {
+				name string
+				run  func() (string, error)
+			}{"AMD FG " + a.api.generators[0].name, func() (string, error) { return testGeneration(g, a.api, generateAMD) }})
+		}
+	}
+	failed := 0
+	for _, step := range steps {
+		note, err := step.run()
+		if messages := g.messages(); err == nil && len(messages) > 0 {
+			err = errors.New(messages[0])
+		}
+		if err != nil {
+			failed++
+			fmt.Printf("FAILED  %-22s %v\n", step.name, err)
+			continue
+		}
+		fmt.Printf("passed  %-22s %s\n", step.name, note)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d checks failed", failed)
+	}
+	return nil
+}
+
+// testProjection captures a window, presents it and captures the result again
+// to see what Windows received.
+func (a *app) testProjection() (note string, err error) {
+	source := newFixture(160, 96)
+	defer source.destroy()
+	s, err := a.open(source, rect{0, 0, 320, 192}, true)
+	if err != nil {
+		return "", err
+	}
+	defer s.close()
+	if _, err = s.run(400); err != nil {
+		return "", err
+	}
+	if s.count == 0 {
+		return "", errors.New("no image was captured")
+	}
+	again, err := newCapture(a.gpu, s.overlay.window)
+	if err != nil {
+		return "", err
+	}
+	defer again.close()
+	for begin := ticks(); milliseconds(ticks()-begin) < 2000; {
+		waitInput(50, again.arrival.ready)
+		pressed()
+		f := again.next()
+		if f == nil {
+			continue
+		}
+		pixels := s.gpu.read11(f.image())
+		f.release()
+		center := pixels.at(int(pixels.width)/2, int(pixels.height)/2)
+		if near(center, [3]byte{224, 180, 48}, 24) {
+			return fmt.Sprintf("%d images", s.count), nil
+		}
+		err = fmt.Errorf("the screen shows %v", center)
+	}
+	return "", err
+}
+
+func near(a, b [3]byte, tolerance int) bool {
+	for i := range a {
+		if d := int(a[i]) - int(b[i]); d > tolerance || d < -tolerance {
+			return false
+		}
+	}
+	return true
+}
+
+// bitmap holds tightly packed pixels of four bytes.
+type bitmap struct {
+	width, height uint32
+	data          []byte
+}
+
+func (b bitmap) at(x, y int) [3]byte { return [3]byte(b.data[(y*int(b.width)+x)*4:]) }
+
+// read11 downloads a D3D11 texture.
+func (g *gpu) read11(source *object) (b bitmap) {
+	const getDesc, copyResource, mapMethod, unmap, staging, readable = 10, 47, 14, 15, 3, 0x20000
+	var desc texture11Desc
+	source.call(getDesc, uintptr(unsafe.Pointer(&desc)))
+	desc.usage, desc.bind, desc.access, desc.misc = staging, 0, readable, 0
+	var copied *object
+	must("CreateTexture2D", g.device11.call(d3d11CreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&copied))))
+	defer copied.release()
+	g.context11.call(copyResource, uintptr(unsafe.Pointer(copied)), uintptr(unsafe.Pointer(source)))
+	var mapped struct {
+		data       *byte
+		row, depth uint32
+	}
+	must("Map", g.context11.call(mapMethod, uintptr(unsafe.Pointer(copied)), 0, 1, 0, uintptr(unsafe.Pointer(&mapped))))
+	defer g.context11.call(unmap, uintptr(unsafe.Pointer(copied)), 0)
+	b = bitmap{width: desc.width, height: desc.height}
+	for y := range desc.height {
+		b.data = append(b.data, unsafe.Slice((*byte)(unsafe.Add(unsafe.Pointer(mapped.data), y*mapped.row)), desc.width*4)...)
+	}
+	return b
+}
+
+// rig drives a pipeline with generated images instead of a window.
+type rig struct {
+	scope
+	g         *gpu
+	p         *pipeline
+	out       *offscreen
+	allocator *object
+}
+
+func newRig(g *gpu, api *amd, size params, canvas [2]uint32, want features) (*rig, error) {
+	p, err := newPipeline(g, api, size, formatBGRA8, want)
+	if err != nil {
+		return nil, err
+	}
+	r := &rig{g: g, p: p}
+	defer g.lend(&r.scope)()
+	r.out, r.allocator = newOffscreen(g, canvas[0], canvas[1]), g.allocator()
+	return r, nil
+}
+
+func (r *rig) close() {
+	r.g.idle()
+	r.scope.close()
+	r.p.close()
+}
+
+// feed processes one image. Reset marks a break in time.
+func (r *rig) feed(pixels []byte, sharpness float32, reset bool) (generated bool) {
+	s, _ := r.p.advance()
+	r.g.upload(r.allocator, s.input, pixels)
+	generated, err := r.p.process(s, request{elapsed: 1000. / 60, sharpness: sharpness, reset: reset, generate: true, show: true, hold: 1}, r.out)
+	check(err)
+	r.g.idle()
+	if len(r.p.notes) > 0 {
+		check(errors.New(r.p.notes[0]))
+	}
+	return generated
+}
+
+// pattern is gray noise with a plain margin, moved left by offset pixels.
+func pattern(width, height, offset int) []byte {
+	pixels := make([]byte, width*height*4)
+	for y := range height {
+		for x := range width {
+			shade := byte(32)
+			if x > 10 && x < width-10 && y > 10 && y < height-10 {
+				shade += byte(noise(x+offset, y) * 190)
+			}
+			p := pixels[(y*width+x)*4:]
+			p[0], p[1], p[2], p[3] = shade, shade, shade, 255
+		}
+	}
+	return pixels
+}
+
+// testScaling checks odd letterboxes, cropping and sharpening.
+func testScaling(g *gpu) (note string, err error) {
+	const w, h, W, H = 160, 96, 320, 195
+	r, err := newRig(g, nil, fit(w, h, W, H), [2]uint32{W, H}, features{})
+	if err != nil {
+		return "", err
+	}
+	defer r.close()
+	err = attempt(func() {
+		plain := func(sharpness float32) bitmap {
+			r.feed(pattern(w, h, 0), sharpness, false)
+			return bitmap{W, H, g.download(r.allocator, r.out.image)}
+		}
+		first := plain(0)
+		for x := range W {
+			for _, y := range []int{0, H - 2, H - 1} {
+				if first.at(x, y) != [3]byte{} {
+					check(fmt.Errorf("the border at %d, %d is %v", x, y, first.at(x, y)))
+				}
+			}
+		}
+		for y := 1; y < H-2; y++ {
+			for _, x := range []int{0, W - 1} {
+				if !near(first.at(x, y), [3]byte{32, 32, 32}, 1) {
+					check(fmt.Errorf("the edge at %d, %d is %v", x, y, first.at(x, y)))
+				}
+			}
+		}
+		sharp, changed := plain(.75), 0
+		for i := 0; i < len(sharp.data); i += 4 {
+			if sharp.data[i] != first.data[i] {
+				changed++
+			}
+		}
+		if changed < 1000 {
+			check(fmt.Errorf("sharpening changed %d pixels", changed))
+		}
+		note = fmt.Sprintf("%d pixels sharpened", changed)
+	})
+	return note, err
+}
+
+// half decodes a 16-bit float.
+func half(b []byte) float64 {
+	h := binary.LittleEndian.Uint16(b)
+	exponent, fraction := int(h>>10&31), float64(h&1023)
+	v := math.Ldexp(1+fraction/1024, exponent-15)
+	if exponent == 0 {
+		v = math.Ldexp(fraction, -24)
+	}
+	if h>>15 != 0 {
+		v = -v
+	}
+	return v
+}
+
+// testVectors checks direction, precision and resets of the motion AMD gets.
+func testVectors(g *gpu, api *amd) (note string, err error) {
+	const w, h, shift = 320, 192, 4
+	r, err := newRig(g, api, fit(w, h, w, h), [2]uint32{w, h}, features{upscale: 1})
+	if err != nil {
+		return "", err
+	}
+	defer r.close()
+	aligned := func(x, y float64) (share float64) {
+		data := g.download(r.allocator, r.p.velocity)
+		for j := 24; j < h-24; j++ {
+			for i := 24; i < w-24; i++ {
+				at := data[(j*w+i)*4:]
+				if math.Abs(half(at)-x) < .3 && math.Abs(half(at[2:])-y) < .3 {
+					share++
+				}
+			}
+		}
+		return share / ((w - 48) * (h - 48))
+	}
+	err = attempt(func() {
+		r.feed(pattern(w, h, 0), 0, false)
+		if rest := aligned(0, 0); rest < 1 {
+			check(fmt.Errorf("the first image already moves (%.0f%%)", 100-rest*100))
+		}
+		r.feed(pattern(w, h, shift), 0, false)
+		moved := aligned(shift, 0)
+		if moved < .9 {
+			check(fmt.Errorf("only %.0f%% of the vectors point back by %d pixels", moved*100, shift))
+		}
+		r.feed(pattern(w, h, 0), 0, true)
+		if rest := aligned(0, 0); rest < 1 {
+			check(errors.New("motion survives a reset"))
+		}
+		note = fmt.Sprintf("%.0f%% of vectors exact", moved*100)
+	})
+	return note, err
+}
+
+// testUpscaler checks that a version of FSR reproduces a resting image.
+func testUpscaler(g *gpu, api *amd, version int) (note string, err error) {
+	const w, h, W, H = 640, 400, 960, 600
+	r, err := newRig(g, api, fit(w, h, W, H), [2]uint32{W, H}, features{upscale: version})
+	if err != nil {
+		return "", err
+	}
+	defer r.close()
+	err = attempt(func() {
+		still := shot{}
+		for range 6 {
+			r.feed(still.draw(w, h, 0), 0, false)
+		}
+		score := fidelity(g.download(r.allocator, r.out.image), enlarged(still.draw(w, h, 0), w, h, W, H))
+		if score < 25 {
+			check(fmt.Errorf("the image differs from its source (%.1f dB)", score))
+		}
+		note = fmt.Sprintf("%.1f dB against plain scaling", score)
+	})
+	return note, err
+}
+
+// enlarged repeats the nearest pixel, which is enough for a rough comparison.
+func enlarged(pixels []byte, w, h, W, H int) []byte {
+	result := make([]byte, 0, W*H*4)
+	for y := range H {
+		for x := range W {
+			at := (y*h/H*w + x*w/W) * 4
+			result = append(result, pixels[at:at+4]...)
+		}
+	}
+	return result
+}
+
+// testGeneration checks the created image against the real one in between.
+func testGeneration(g *gpu, api *amd, kind int) (note string, err error) {
+	const w, h = 960, 600
+	for _, s := range shots {
+		score, plain, err := quality(g, api, s, w, h, kind)
+		if err != nil {
+			return "", err
+		}
+		note += fmt.Sprintf("%s %.0f dB   ", s.name, score)
+		if score < plain+2 {
+			return "", fmt.Errorf("%s: %.1f dB, no better than mixing both images (%.1f dB)", s.name, score, plain)
+		}
+	}
+	return note, nil
+}
