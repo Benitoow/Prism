@@ -87,9 +87,8 @@ def opening(im, draw, t):
     u = t if t < 2 else t-SECONDS
     slide = smooth(u,.73,1.52) + 1-smooth(u,-1.23,-.33)
     appear = 1-smooth(slide,.04,.62)
-    label(draw,"Prism",1063+425*slide,526,259,650,-12+slide*23,appear)
-    label(draw,"0.2",1430+465*slide,455,65,450,0,appear,ICE)
-    logo(im,575+385*slide,533,141+155*slide,
+    label(draw,"Prism",1087+425*slide,526,259,650,-12+slide*23,appear)
+    logo(im,599+361*slide,533,141+155*slide,
          .15+.15*sin(2*pi*u/SECONDS)+pi*slide*(1 if u>=0 else -1),.7+u*1.6)
 
 
@@ -137,7 +136,7 @@ def frame(t):
         out=smooth(t,5.21,5.86)
         v=intro*(1-out)
         label(draw,"FSR 4.1",960-210*(1-intro)+180*out,477,250,650,-10+25*(1-v),v)
-        label(draw,"EXPÉRIMENTAL",960,672+62*(1-v),43,450,10+12*(1-v),v,ICE)
+        label(draw,"EXPERIMENTAL",960,672+62*(1-v),43,450,10+12*(1-v),v,ICE)
     for start in [1.19,3.63,5.55]:
         blade(draw,t,start,.4)
     return im
