@@ -104,7 +104,7 @@ struct Chain final : Wrapper<IDXGISwapChain, Chain> {
     if (!(flags & DXGI_PRESENT_TEST)) {
       controls.poll();
       if (!state->matched && !warned) {
-        logLine("Passe introuvable, rendu original conserve");
+        logLine("Pass missing, keeping original draw");
         warned = true;
       }
       state->reset();
@@ -142,7 +142,7 @@ void observe(ID3D11Device **d, ID3D11DeviceContext **c, IDXGISwapChain **s) {
     wrap<Context>(c, frame);
     wrap<Device>(d, frame);
   } catch (...) {
-    logLine("Observation indisponible");
+    logLine("Observation unavailable");
   }
 }
 
@@ -171,7 +171,7 @@ bool capture::Frame::replace(ID3D11DeviceContext *c, UINT first) {
     if (!pipeline.prepare(d.Get(), {gta::renderW, gta::renderH, w, h},
                           controls.sdk ? controls.amd : nullptr)) {
       failed = true;
-      logLine("Initialisation impossible, rendu original");
+      logLine("Initialization failed, keeping original draw");
       return false;
     }
     logLine(pipeline.provider());
@@ -181,7 +181,7 @@ bool capture::Frame::replace(ID3D11DeviceContext *c, UINT first) {
                           controls.sharpness, gta::nearZ, gta::farZ, gta::fov);
   if (!success) {
     failed = true;
-    logLine("Passe incompatible, rendu original");
+    logLine("Incompatible pass, keeping original draw");
   }
   return success;
 }

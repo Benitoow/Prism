@@ -98,7 +98,7 @@ int session(HWND src, Options &o, Action &action) {
   int x = corner.x - bounds.left, y = corner.y - bounds.top;
   if (client.right <= 0 || client.bottom <= 0 || x < 0 || y < 0 ||
       x + client.right > dims.Width || y + client.bottom > dims.Height) {
-    puts("Dimensions incompatibles.");
+    puts("Unsupported dimensions.");
     return 4;
   }
 
@@ -169,7 +169,7 @@ int session(HWND src, Options &o, Action &action) {
         if (msg.wParam == Strength) {
           o.strength = (o.strength + 1) % 4;
           indicate = true;
-          printf("Nettete %u%%\n", o.strength * 25);
+          printf("Sharpness %u%%\n", o.strength * 25);
         }
       }
       TranslateMessage(&msg);
@@ -185,7 +185,7 @@ int session(HWND src, Options &o, Action &action) {
     }
     if (GetTickCount64() - time > 5000 ||
         (o.probe && GetTickCount64() - start > 6000)) {
-      puts("Capture interrompue.");
+      puts("Capture stopped.");
       break;
     }
     auto frame = pool.TryGetNextFrame();
@@ -281,15 +281,15 @@ int run(Options &o) {
     UpdateWindow(source.h);
     return session(source.h, o, action);
   }
-  puts("PRISM  0.2   /   Ctrl + Alt\nF11  Afficher ou masquer    F12  "
-       "Quitter\nF10  Spatial ou AMD         F9   Nettete");
+  puts("PRISM  0.2   /   Ctrl + Alt\nF11  Show or hide    F12  "
+       "Quit\nF10  Spatial or AMD         F9   Sharpness");
   for (auto [id, key] : {std::pair{Toggle, VK_F11},
                          {Stop, VK_F12},
                          {Mode, VK_F10},
                          {Strength, VK_F9}}) {
     if (!RegisterHotKey(nullptr, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
                         key)) {
-      printf("Raccourci indisponible F%d. Fermez toute autre instance.\n",
+      printf("F%d shortcut unavailable. Close other instances.\n",
              key - VK_F1 + 1);
       return 2;
     }
@@ -297,7 +297,7 @@ int run(Options &o) {
   HWND src{};
   while (action != Action::Quit) {
     if (action == Action::Wait) {
-      printf("En attente | %s | nettete %u%%\n", o.amd ? "AMD" : "Spatial",
+      printf("Ready | %s | sharpness %u%%\n", o.amd ? "AMD" : "Spatial",
              o.strength * 25);
       MSG msg{};
       if (GetMessageW(&msg, nullptr, WM_HOTKEY, WM_HOTKEY) <= 0 ||
@@ -323,9 +323,9 @@ int run(Options &o) {
     try {
       auto code = session(src, o, action);
       if (code)
-        printf("Fenetre indisponible (%d).\n", code);
+        printf("Window unavailable (%d).\n", code);
     } catch (winrt::hresult_error const &e) {
-      printf("Capture impossible (%08x).\n", unsigned(e.code().value));
+      printf("Capture failed (%08x).\n", unsigned(e.code().value));
     }
   }
   return 0;

@@ -100,12 +100,12 @@ struct Filter {
         GetFileAttributesW(
             (std::filesystem::path(dir) / L"amd_fidelityfx_loader_dx12.dll")
                 .c_str()) == INVALID_FILE_ATTRIBUTES) {
-      puts("Resolution ou dossier AMD incompatible. Repli spatial.");
+      puts("Unsupported size or AMD directory. Using spatial scaling.");
       return;
     }
     sdk = up::makeSdk(dir);
     if (!sdk->init(d.get(), size)) {
-      puts("SDK indisponible. Repli spatial.");
+      puts("SDK unavailable. Using spatial scaling.");
       sdk.reset();
       return;
     }
@@ -163,7 +163,7 @@ struct Filter {
         std::swap(history, color);
         return;
       }
-      puts("Dispatch refuse. Repli spatial.");
+      puts("Dispatch failed. Using spatial scaling.");
       sdk.reset();
     }
     adjust(strength, false);

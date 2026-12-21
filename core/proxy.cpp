@@ -48,8 +48,8 @@ bool setup() {
     if (k > 0 && k < 255)
       controls.keys[i] = k;
   }
-  logLine(controls.observe ? "Observation active, signatures non validees"
-                           : "Transmission directe");
+  logLine(controls.observe ? "Observation active, signatures unverified"
+                           : "Pass-through");
   wchar_t lib[MAX_PATH]{};
   if (GetPrivateProfileStringW(L"GTA5Up", L"ProxyLibrary", L"", lib, MAX_PATH,
                                path)) {
@@ -69,9 +69,9 @@ bool setup() {
       for (unsigned i = 1; i < _countof(names); ++i)
         if (auto p = GetProcAddress(chain, names[i]))
           entries[i] = p;
-      logLine("Proxy secondaire charge");
+      logLine("Secondary proxy loaded");
     } else
-      logLine("Proxy secondaire indisponible, repli systeme");
+      logLine("Secondary proxy unavailable, using system DLL");
   }
   return true;
 }

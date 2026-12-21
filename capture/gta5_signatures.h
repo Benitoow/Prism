@@ -2,20 +2,20 @@
 #include <dxgi.h>
 namespace gta {
 // clang-format off
-// À VALIDER RENDERDOC — dimensions internes, ratio et changements de résolution
+// VERIFY IN RENDERDOC — internal dimensions, ratio and resize
 constexpr unsigned renderW = 0, renderH = 0;
-// À VALIDER RENDERDOC — vue couleur avant HUD et espace colorimétrique
+// VERIFY IN RENDERDOC — pre-HUD color view and color space
 constexpr auto color = DXGI_FORMAT_UNKNOWN;
-// À VALIDER RENDERDOC — DSV, SRV compatible, MSAA et Z inversé
+// VERIFY IN RENDERDOC — DSV, compatible SRV, MSAA and reversed Z
 constexpr auto depth = DXGI_FORMAT_UNKNOWN;
-// À VALIDER RENDERDOC — slot VS, taille, orientation et offsets de projection et de vue
+// VERIFY IN RENDERDOC — VS slot, size, layout, projection and view offsets
 constexpr unsigned vsSlot = ~0u, bytes = 0, offset = 0, viewOffset = 0;
-// À VALIDER RENDERDOC — plans de coupe, FOV vertical en radians et unité du monde
+// VERIFY IN RENDERDOC — clip planes, vertical FOV in radians and world units
 constexpr float nearZ = 0, farZ = 0, fov = 0;
-// À VALIDER RENDERDOC — source PS, shader, Draw ou DrawIndexed et destination native
+// VERIFY IN RENDERDOC — PS input, shader, Draw or DrawIndexed and native target
 constexpr unsigned srvSlot = ~0u, vertices = 0;
-// À VALIDER RENDERDOC — vitesse des objets, voitures et piétons ou masque réactif
-// À VALIDER RENDERDOC — ordre, unicité et historique sur plusieurs trames avant activation
+// VERIFY IN RENDERDOC — object motion for cars and pedestrians or reactive mask
+// VERIFY IN RENDERDOC — order, uniqueness and history across frames before enabling
 constexpr bool validated = false;
 // clang-format on
 } // namespace gta

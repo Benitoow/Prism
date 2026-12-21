@@ -63,14 +63,14 @@ public:
       for (; *version; ++version)
         title += wchar_t(*version);
     } else
-      title += fallback ? L"Repli spatial" : L"Spatial";
+      title += fallback ? L"Spatial fallback" : L"Spatial";
     title += L"    /    " + std::to_wstring(percent) + L" %";
     auto dims = [](UINT w, UINT h) {
       return std::to_wstring(w) + L" × " + std::to_wstring(h);
     };
     details = dims(size.w, size.h);
     if (size.w == size.outW && size.h == size.outH)
-      details += L"    ·    Taille native";
+      details += L"    ·    Native size";
     else
       details += L"   →   " + dims(size.outW, size.outH);
     if (!hwnd) {

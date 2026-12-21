@@ -15,8 +15,8 @@ $refused = $false
 try { & "$root\tools\install.ps1" $dir -BuildDir $BuildDir } catch { $refused = $true }
 if (!$refused) { throw 'Double installation' }
 & "$root\tools\uninstall.ps1" $dir
-if ((Get-Content -LiteralPath $dll) -ne 'original' -or (Test-Path -LiteralPath $ini)) { throw 'Restauration' }
+if ((Get-Content -LiteralPath $dll) -ne 'original' -or (Test-Path -LiteralPath $ini)) { throw 'Restore' }
 $saved = Get-ChildItem -LiteralPath $dir -Filter 'gta5up-*.ini'
-if ((Get-Content -LiteralPath $saved.FullName) -ne 'modified') { throw 'Reglages perdus' }
+if ((Get-Content -LiteralPath $saved.FullName) -ne 'modified') { throw 'Settings lost' }
 Remove-Item -LiteralPath $saved.FullName,$dll,$exe
 Remove-Item -LiteralPath $dir

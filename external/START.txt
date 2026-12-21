@@ -1,23 +1,16 @@
-PRISM 0.2  /  WINDOWS X64
+PRISM / WINDOWS X64
 
-Extraire le ZIP hors du dossier du jeu. Lancer Prism.exe.
-Choisir une fenêtre plus petite que l'écran et la placer au premier plan.
+Extract outside the game folder. Launch Prism.exe.
+Focus a windowed game running below the monitor resolution.
 
-Ctrl + Alt + F11   Afficher ou masquer la projection
-Ctrl + Alt + F10   Basculer entre Spatial et AMD
-Ctrl + Alt + F9    Netteté (0, 25, 50 ou 75 %)
-Ctrl + Alt + F12   Quitter
+Ctrl + Alt + F11    Start or stop projection
+Ctrl + Alt + F10    Switch between Spatial and AMD
+Ctrl + Alt + F9     Cycle sharpness
+Ctrl + Alt + F12    Quit
 
-Alt+Tab arrête la capture. Reprendre avec Ctrl + Alt + F11.
-Si Prism indique "Taille native", réduire la définition du jeu en mode
-fenêtré pour agrandir une source plus petite. Les clics restent aux
-coordonnées d'origine. Masquer la projection pour les menus si nécessaire.
+Alt+Tab stops capture. Use Ctrl + Alt + F11 to resume.
+Mouse coordinates remain unchanged. Hide projection for menus if needed.
 
-FSR expérimental : dans un dossier amd à côté de Prism.exe, placer
-amd_fidelityfx_loader_dx12.dll et amd_fidelityfx_upscaler_dx12.dll
-du SDK AMD 2.4. Vérifier les signatures AMD. Aucun plugin à installer.
-
-Le test sur FiveM a porté sur quelques images hors écran. Vérifier
-les règles de votre serveur avant utilisation. Pas de garantie de FPS.
-
-https://github.com/Benitoow/FiveM-Legacy-FSR
+For experimental FSR, put both signed AMD SDK libraries in an amd folder
+beside Prism.exe. Follow the setup and compatibility notes at
+https://github.com/Benitoow/Prism
