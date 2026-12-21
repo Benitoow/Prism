@@ -27,6 +27,8 @@ struct IUpscaler {
   virtual bool resize(Size) = 0;
   virtual bool dispatch(const Frame &) = 0;
   virtual const char *provider() const = 0;
+  // GPU time of the last dispatch, or 0 when the backend cannot measure it.
+  virtual float gpuMs() const { return 0; }
 };
 std::unique_ptr<IUpscaler> makeFsr2();
 std::unique_ptr<IUpscaler> makeSdk(const wchar_t *directory);

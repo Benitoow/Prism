@@ -57,6 +57,10 @@ struct Session {
   UINT64 tick = 0;
   bool first = true;
   std::string version;
+  ComPtr<ID3D12QueryHeap> timestamps;
+  ComPtr<ID3D12Resource> readback;
+  UINT64 frequency = 0;
+  float gpuMs = 0;
   ~Session() {
     if (ctx && fn.DestroyContext)
       fn.DestroyContext(&ctx, nullptr);
@@ -125,7 +129,39 @@ struct Session {
     version = fn.Query(&ctx, &query.header) == 0 && query.versionName
                   ? query.versionName
                   : "Unknown SDK provider";
+    initTimer();
     return true;
+  }
+  // Optional. Dispatch still works when timestamps are unavailable.
+  void initTimer() {
+    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2};
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+    D3D12_RESOURCE_DESC buffer{D3D12_RESOURCE_DIMENSION_BUFFER,
+                               0,
+                               2 * sizeof(UINT64),
+                               1,
+                               1,
+                               1,
+                               DXGI_FORMAT_UNKNOWN,
+                               {1, 0},
+                               D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+    if (FAILED(queue->GetTimestampFrequency(&frequency)) || !frequency ||
+        FAILED(gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&timestamps))) ||
+        FAILED(gpu->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback))))
+      readback.Reset();
+  }
+  void readTimer() {
+    D3D12_RANGE range{0, 2 * sizeof(UINT64)}, none{};
+    UINT64 *t = nullptr;
+    gpuMs = 0;
+    if (!readback ||
+        FAILED(readback->Map(0, &range, reinterpret_cast<void **>(&t))))
+      return;
+    if (t[1] > t[0])
+      gpuMs = float(double(t[1] - t[0]) * 1000. / double(frequency));
+    readback->Unmap(0, &none);
   }
   void barriers(bool release) {
     D3D12_RESOURCE_BARRIER b[4]{};
@@ -167,8 +203,15 @@ struct Session {
     p.cameraFar = f.farZ;
     p.cameraFovAngleVertical = f.fov;
     p.viewSpaceToMetersFactor = 1;
+    if (readback)
+      list->EndQuery(timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
     if (fn.Dispatch(&ctx, &p.header) != 0)
       return false;
+    if (readback) {
+      list->EndQuery(timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+      list->ResolveQueryData(timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2,
+                             readback.Get(), 0);
+    }
     barriers(true);
     if (FAILED(list->Close()))
       return false;
@@ -189,6 +232,7 @@ struct Session {
         fence->GetCompletedValue() != tick || FAILED(c->Wait(sync.Get(), tick)))
       return false;
     c->CopyResource(f.output, shared[3].t.Get());
+    readTimer();
     first = false;
     return true;
   }
@@ -230,6 +274,7 @@ public:
   const char *provider() const override {
     return session ? session->version.c_str() : "";
   }
+  float gpuMs() const override { return session ? session->gpuMs : 0; }
 };
 std::unique_ptr<IUpscaler> makeSdk(const wchar_t *dir) {
   return std::make_unique<FfxSdkDx12Backend>(dir);

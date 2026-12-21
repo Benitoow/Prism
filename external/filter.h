@@ -8,6 +8,7 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include "upscale/IUpscaler.h"
+#include "timing.h"
 #include "PREPARE.h"
 #include "SPATIAL.h"
 #include "RESOLVE.h"
@@ -40,6 +41,7 @@ struct Filter {
   UINT width, height;
   using Clock = std::chrono::steady_clock;
   Clock::time_point last{};
+  double sdkMs = 0; // CPU time blocked in the last SDK dispatch
   struct Params {
     UINT w, h, a, b, x, y, padX, padY, W, H;
     float strength;
@@ -141,7 +143,12 @@ struct Filter {
                 ((prepare ? size.h : height) + 7) / 8, 1);
     c->ClearState();
   }
-  void draw(ID3D11Texture2D *input, float strength) {
+  void draw(ID3D11Texture2D *input, float strength, GpuTimer *timer = nullptr) {
+    auto mark = [&](GpuTimer::Mark m) {
+      if (timer)
+        timer->mark(m);
+    };
+    sdkMs = 0;
     com_ptr<ID3D11ShaderResourceView> source;
     check_hresult(d->CreateShaderResourceView(input, nullptr, source.put()));
     if (sdk) {
@@ -157,14 +164,22 @@ struct Filter {
         f.ms = 16.67f;
       adjust(strength, f.reset);
       pass(prep.get(), source.get(), true);
+      mark(GpuTimer::Prepared);
       last = now;
-      if (sdk->dispatch(f)) {
+      auto before = ticks();
+      bool upscaled = sdk->dispatch(f);
+      sdkMs = milliseconds(ticks() - before);
+      mark(GpuTimer::Upscaled);
+      if (upscaled) {
         pass(resolve.get(), output.srv.get());
         std::swap(history, color);
         return;
       }
       puts("Dispatch failed. Using spatial scaling.");
       sdk.reset();
+    } else {
+      mark(GpuTimer::Prepared);
+      mark(GpuTimer::Upscaled);
     }
     adjust(strength, false);
     pass(spatial.get(), source.get());

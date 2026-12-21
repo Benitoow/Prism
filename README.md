@@ -27,6 +27,7 @@ Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and press one key.
 | <kbd>F11</kbd> | Start or stop projecting the foreground window |
 | <kbd>F10</kbd> | Switch between spatial scaling and the AMD SDK |
 | <kbd>F9</kbd> | Cycle sharpness through 25%, 50%, 75% and 0% |
+| <kbd>F8</kbd> | Start or stop a [performance recording](#record-performance) |
 | <kbd>F12</kbd> | Quit Prism |
 
 Alt+Tab or minimizing stops capture. Return to the game and press Ctrl + Alt + F11 to resume. Prism tries to restart capture when the window changes size or moves between monitors while focused.
@@ -57,6 +58,16 @@ Already have the DLLs? Point Prism at their directory from PowerShell.
 ```
 
 Prism sees the finished image, including the HUD. It estimates motion in 8 × 8 blocks, uses constant depth and supplies zero jitter. Ghosting and flicker are possible. Synchronization between DirectX 11 and 12 can also cost more time than rendering fewer pixels saves.
+
+## Record performance
+
+Press **Ctrl + Alt + F8** in the game, with or without projection. Play a minute with projection off and a minute with it on, then press the keys again. From a source checkout, summarize the latest recording with Python 3.9 or newer.
+
+```powershell
+python tools\analyze.py
+```
+
+The report compares game frame times, GPU load and each Prism pass. Recordings stay in `%LOCALAPPDATA%\Prism\logs`. They contain timings and window sizes, never images, window titles or server names. Game frame times need administrator rights or membership in the Windows **Performance Log Users** group. Everything else works without it.
 
 ## FiveM test results
 

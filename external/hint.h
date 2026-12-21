@@ -5,7 +5,6 @@
 // This short-lived window belongs to Prism. It never needs keyboard focus.
 class Hint {
   HWND hwnd{};
-  ULONGLONG until{};
   std::wstring title, details;
   static LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) {
@@ -47,6 +46,11 @@ class Hint {
       EndPaint(h, &ps);
       return 0;
     }
+    if (message == WM_TIMER) {
+      KillTimer(h, wp);
+      ShowWindow(h, SW_HIDE);
+      return 0;
+    }
     return DefWindowProcW(h, message, wp, lp);
   }
 
@@ -57,7 +61,7 @@ public:
   }
   void show(HWND owner, RECT monitor, const char *version, bool fallback,
             unsigned percent, up::Size size) {
-    title = L"Prism    /    ";
+    std::wstring title = L"Prism    /    ";
     if (version) {
       title += L"AMD ";
       for (; *version; ++version)
@@ -68,11 +72,18 @@ public:
     auto dims = [](UINT w, UINT h) {
       return std::to_wstring(w) + L" × " + std::to_wstring(h);
     };
-    details = dims(size.w, size.h);
+    std::wstring details = dims(size.w, size.h);
     if (size.w == size.outW && size.h == size.outH)
       details += L"    ·    Native size";
     else
       details += L"   →   " + dims(size.outW, size.outH);
+    note(owner, owner, monitor, title, details);
+  }
+  // Without an owner the window stays above a topmost borderless game.
+  void note(HWND owner, HWND dpiSource, RECT monitor, std::wstring heading,
+            std::wstring text) {
+    title = std::move(heading);
+    details = std::move(text);
     if (!hwnd) {
       WNDCLASSW cls{};
       cls.hInstance = GetModuleHandleW(nullptr);
@@ -80,25 +91,20 @@ public:
       cls.lpszClassName = L"PrismHint";
       if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return;
-      auto unit = MulDiv(16, GetDpiForWindow(owner), 96);
-      hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT |
-                                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                             cls.lpszClassName, L"Prism", WS_POPUP,
-                             monitor.left + unit, monitor.top + unit, unit * 21,
-                             unit * 5, owner, nullptr, cls.hInstance, this);
+      auto unit = MulDiv(16, GetDpiForWindow(dpiSource), 96);
+      hwnd =
+          CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
+                              WS_EX_NOACTIVATE | (owner ? 0 : WS_EX_TOPMOST),
+                          cls.lpszClassName, L"Prism", WS_POPUP,
+                          monitor.left + unit, monitor.top + unit, unit * 21,
+                          unit * 5, owner, nullptr, cls.hInstance, this);
       if (!hwnd)
         return;
       SetLayeredWindowAttributes(hwnd, 0, 244, LWA_ALPHA);
     }
-    until = GetTickCount64() + 1800;
+    SetTimer(hwnd, 1, 1800, nullptr);
     InvalidateRect(hwnd, nullptr, FALSE);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     UpdateWindow(hwnd);
-  }
-  void tick() {
-    if (hwnd && until && GetTickCount64() >= until) {
-      ShowWindow(hwnd, SW_HIDE);
-      until = 0;
-    }
   }
 };
