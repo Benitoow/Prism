@@ -16,6 +16,7 @@ Another program can drive the Prism engine, for example a settings window. Start
 - Replies and events share the stream. An event caused by an order may arrive before its reply.
 - Closing the input ends the engine within three seconds, so it never outlives a crashed program.
 - Read continuously. The engine never waits for a slow reader and drops messages when 256 of them are unread.
+- A missing field means 0, false or empty. Sizes are `[width, height]` in pixels.
 - Ignore unknown events and fields. `protocol` in `hello` grows when a message changes its meaning.
 - After `start`, bring the game to the front yourself with `SetForegroundWindow`. Windows only allows that to the program in use. The projection begins once the game has the focus.
 

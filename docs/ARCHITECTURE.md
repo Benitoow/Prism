@@ -1,8 +1,8 @@
 # Architecture
 
-## Prism engine
+The engine in [prism/](../prism) is one Go program without cgo or dependencies. [Technologies](TECHNOLOGIES.md) lists what each part is for and what it costs. This page explains how the parts work together and why they are built this way.
 
-The engine in [prism/](../prism) is one Go program without cgo or dependencies. [Technologies](TECHNOLOGIES.md) lists what each part is for and what it costs. This page explains how the parts work together.
+## From the game to the display
 
 1. **Orders.** [control.go](../prism/control.go) collects orders from the hotkeys and from another program in one inbox. Only the main thread touches the graphics card and Prism's windows. It is idle, waits until the chosen window has the focus, or runs a projection.
 2. **Capture.** [capture.go](../prism/capture.go) receives the window from Windows Graphics Capture in a pool of two images. The newest one wins. The client area comes from DWM bounds.
@@ -16,7 +16,7 @@ A change of the size, monitor or refresh rate starts a new [session](../prism/se
 
 [prism.hlsl](../prism/prism.hlsl) is compiled in advance. The results in `prism/shaders` are embedded into the program, and a test fails when they no longer match the source.
 
-### Recorder
+## Recorder
 
 [record.go](../prism/record.go) writes JSON Lines, schema 3. All times are milliseconds since the start. The recorder reads published system data only and never opens the game process.
 
@@ -32,49 +32,36 @@ A change of the size, monitor or refresh rate starts a new [session](../prism/se
 
 `--observe HANDLE` records without projecting. `--probe HANDLE` measures a projection behind all other windows. Both accept `--seconds` and `--log`.
 
-## Version 0.2
+## Decisions
 
-The released C++ version in `external/`.
+- **Universal by design.** Prism only sees the finished picture of a window. It contains no list of games and nothing made for one of them.
+- **Go without cgo.** One toolchain, one file and nothing to install. The price is hand-written declarations of Windows interfaces. Tests compare their layout with the headers of Microsoft and AMD.
+- **Prism creates its own images.** It works without AMD files and for any moment between two images. AMD FG 3.1.6 only creates the one halfway, costs about 3.6 times as much and was closer to the original in one of five test scenes.
+- **Every refresh gets an image of its own.** Repeated images look uneven when the game and the display have different rates. One image in reserve hides an uneven game. A reserve that nobody needs is dropped after 60 images.
+- **Present right after submitting.** At 60 fps this gave 119 images per second with 25.1 ms of delay. Waiting for the GPU first gave 104 and 41.8 ms in the same test.
+- **High queue priority.** Prism's short work then goes between the long frames of the game.
+- **Control through standard input and output.** It needs no port and works from any language. The engine ends with the program that started it.
+- **Noncommercial license from version 0.3.** Everyone may use, change and share Prism, but not to make money. Versions up to 0.2 remain under MIT.
 
-1. [main.cpp](../external/main.cpp) registers global hotkeys and selects the foreground HWND. Windows Graphics Capture supplies a two-frame BGRA pool on a hardware D3D11 device. The client origin comes from DWM bounds. Ignore stale frames when a newer frame is ready.
-2. [filter.h](../external/filter.h) fits the client to the monitor without stretching. The spatial shader clamps sampling to the client rectangle and limits local contrast enhancement. It initializes the entire canvas including asymmetric padding.
-3. [filter.hlsl](../external/filter.hlsl) estimates motion on 8 × 8 tiles. Nine candidate offsets are evaluated in parallel at steps 4, 2 and 1 using 16 luma samples per tile. Reject high residuals, favor stationary detail and clear history after gaps over 100 ms. The temporal path approximates linear color by squaring RGB and reverses it after dispatch. Depth stays at 0.5 and jitter at zero.
-4. The output texture is copied to a click-through, non-activating DXGI window. An independent status window disappears after 1.8 seconds. Loss of focus stops projection. Tests recapture a controlled window through the compositor. Diagnostic probes use a hidden destination and sample the texture directly.
+Tried and dropped, all on a Radeon 890M:
 
-### Recorder
-
-[record.h](../external/record.h) writes JSON Lines from a background thread. Rows share a QPC clock in milliseconds from the start of the recording. The recorder reads published system data only and never opens the game process.
-
-| Row | Content |
+| Idea | Result |
 |---|---|
-| start, on, off | Schema and trace availability, projection start with mode and sizes, projection stop |
-| p | Game Present start `t`, time blocked `b` and sync interval `v` from the Microsoft-Windows-DXGI ETW provider. DXGI_PRESENT_TEST calls are excluded because they show no frame |
-| f | Frame pickup `t`, arrival `arr`, target composition `cap`, stale frame replaced `skip`, CPU time `draw`, SDK `wait`, DX12 time `fsr`, Present `pres` and DXGI frame statistics `pc`, `sc`, `st`, `behind` |
-| g | DX11 GPU time per pass, joined by `id`. [timing.h](../external/timing.h) polls queries without stalling and drops samples if eight are pending |
-| s | GPU 3D use by the game, Prism, DWM and others, video engine, CPU, clock, adapter memory, free RAM, power, focus and display mode, once per second |
+| Compute shaders that write to the display image directly | Refused by DXGI |
+| Asynchronous compute queue | 2.91 ms instead of 2.26 ms of GPU time |
+| Anti-Lag 2 interface | No change |
+| DirectComposition window | 93 instead of 116 images per second on a busy GPU |
 
-`cap` can be later than `arr` because it names a future composition. DX11 pass times include preemption by the game. DXGI reports no frame statistics for hidden or fully covered output, so probes cannot measure display latency.
+## AMD files used for the tests
 
-`--observe HWND` records without capture. `--probe HWND --seconds N --log FILE` measures the pipeline with hidden output. `--log` also works with `--test`.
+SDK 2.4 with valid signatures. They are not part of Prism.
 
-### DX12 bridge
+| File | SHA-256 |
+|---|---|
+| Loader | `E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB` |
+| Upscaler | `AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE` |
+| Frame generation | `E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6` |
 
-[The SDK backend](../upscale/sdk.cpp) creates DX12 on the DX11 adapter. Four shared textures use NT handles. A shared DX12 fence opens in DX11.
+## Earlier versions
 
-- DX11 copies three inputs, signals 2n−1 and flushes.
-- DX12 waits, transitions COMMON to compute read or UAV, dispatches, restores COMMON and signals 2n.
-- The CPU waits for allocator reuse. DX11 waits on 2n and copies the result. This serializes frames and needs profiling.
-
-The SDK selects a provider. ffxQueryGetProviderVersion returns its name. Prism falls back to spatial processing on SDK initialization or dispatch failure.
-
-## Separate offline proxy
-
-CMake generates x64 MASM relays and a DEF from 51 names and ordinals. Relays preserve argument registers and the caller stack. Two typed creation functions lazily resolve System32 outside DllMain. An optional adjacent library can override individual exports.
-
-Python generates forwarding methods from Windows SDK headers. Base interfaces use wrappers and extended queries may expose real objects. Assume a single immediate context and combined swapchain creation. Present handles keys and drops frame references. ResizeBuffers releases the pipeline.
-
-VSSetConstantBuffers selects an already bound candidate. Map WRITE_DISCARD uses shadow memory transferred at Unmap. Full UpdateSubresource calls use a copy. Capture row-vector view and projection before applying Halton bases 2 and 3, with max(16, floor(8 × ratio²)) phases. The first frame has no jitter.
-
-OMSetRenderTargets tracks a color/depth pair and then a native target without depth. Recheck the PS input and Draw geometry. Reproject unjittered positions from depth using inverse current and previous view-projection. Motion is previous UV minus current UV times input size, in pixels.
-
-The composition pass isolates D3D11.1 state and writes an intermediate RGBA16F target before copying on success. A missed pass invalidates history. Failure forwards the original draw but cannot undo projection changes already consumed. Game validation remains disabled.
+Versions 0.1 and 0.2 were written in C++. Their code and the first experiments stay available [under the tag v0.2](https://github.com/Benitoow/Prism/tree/v0.2).

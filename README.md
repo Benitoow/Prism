@@ -1,22 +1,51 @@
-# Prism — External game upscaler for Windows
+<p align="center">
+  <a href="media/prism.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="media/cover.jpg">
+      <source type="image/avif" srcset="media/prism.avif">
+      <img src="media/cover.jpg" width="100%" alt="A racing game in a small window grows to the whole display. Prism finds its motion and adds three images between two real ones.">
+    </picture>
+  </a>
+</p>
 
-Prism scales a windowed game to fill your monitor. It captures the selected window with **Windows Graphics Capture**, sharpens the image on the GPU and presents it through DirectX. The game keeps keyboard focus and its files stay untouched.
+<p align="center"><sub>The racing game was made for this video. The real engine enlarged it and created the images in between.</sub></p>
 
-**[Download Prism for Windows x64](https://github.com/Benitoow/Prism/releases/latest)** · [Quick start](#quick-start) · [AMD FSR setup](#experimental-amd-fsr-41) · [FiveM test results](#fivem-test-results) · [Version 0.3 in progress](#version-03-in-progress)
+# Prism
+
+**Universal upscaling and frame generation for games on Windows.** Prism takes any game that runs in a window, fills your display with it and adds up to three images between two real ones. It works on the finished picture, like a camera. The game needs no support, no plugin and no changed files.
+
+[Quick start](#quick-start) · [AMD FSR](#add-amd-fsr) · [Performance report](#see-what-limits-your-game) · [Where it stands](#where-it-stands) · [Video with sound](media/prism.mp4)
+
+| | |
+|---|---|
+| **Fills the display** | Scaling and sharpening take 0.1 to 0.5 ms per image on an integrated Radeon 890M |
+| **Adds images** | A game at 30 to 100 fps shows about 118 images per second on a 120 Hz display, without any AMD file |
+| **Brings AMD FSR** | FSR 4, 3 and 2 enlarge games that never supported them |
+| **Explains performance** | One key records the game, and the report names the bottleneck in plain words |
+
+The figures come from generated scenes. [Technologies](docs/TECHNOLOGIES.md) explains every part and how it was measured.
 
 ## Quick start
 
-1. Download the **win64 ZIP** from the latest release. Extract it outside the game folder and launch `Prism.exe`. If Windows reports missing runtime libraries, install the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-2. Set your game to **windowed mode** at a lower resolution than your display. Keep the same aspect ratio where possible.
-3. Focus the game and press **Ctrl + Alt + F11**. A brief indicator shows the active filter, sharpness and resolution.
+1. **Get Prism.** This page describes version 0.3, which has no download yet. With [Git](https://git-scm.com/download/win) and [Go 1.25 or newer](https://go.dev/dl/), it builds in one step:
+
+   ```powershell
+   git clone https://github.com/Benitoow/Prism.git
+   cd Prism
+   go build -o build\Prism.exe .\prism
+   ```
+
+   The [released version 0.2](https://github.com/Benitoow/Prism/releases/latest) enlarges games but creates no images.
+2. **Start it** and leave its window open.
+3. **Set your game to windowed mode**, smaller than your display and with the same aspect ratio.
+4. **Focus the game** and press **Ctrl + Alt + F11**.
 
 | Display | Suggested game window | Scale |
 |---|---|---|
 | 1920 × 1080 | 1280 × 720 | 1.5× |
-| 2560 × 1440 | 1920 × 1080 | 1.33× |
+| 2560 × 1440 | 1706 × 960 | 1.5× |
 | 2880 × 1800 | 1920 × 1200 | 1.5× |
-
-If the indicator says **Native size**, the source already matches the display. Reduce the game's window resolution to enable upscaling.
+| 3840 × 2160 | 2560 × 1440 | 1.5× |
 
 ### Controls
 
@@ -24,100 +53,64 @@ Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and press one key.
 
 | Key | Action |
 |---|---|
-| <kbd>F11</kbd> | Start or stop projecting the foreground window |
-| <kbd>F10</kbd> | Switch between spatial scaling and the AMD SDK |
-| <kbd>F9</kbd> | Cycle sharpness through 25%, 50%, 75% and 0% |
-| <kbd>F8</kbd> | Start or stop a [performance recording](#record-performance) |
+| <kbd>F11</kbd> | Start or stop with the focused window |
+| <kbd>F7</kbd> | Change frame generation: off, Prism, AMD |
+| <kbd>F10</kbd> | Change upscaling: spatial or AMD FSR |
+| <kbd>F9</kbd> | Change sharpness |
+| <kbd>F8</kbd> | Start or stop a performance recording |
 | <kbd>F12</kbd> | Quit Prism |
 
-Alt+Tab or minimizing stops capture. Return to the game and press Ctrl + Alt + F11 to resume. Prism tries to restart capture when the window changes size or moves between monitors while focused.
+Prism hides while the game is in the background and returns with it.
 
-**Mouse tip** · Clicks still use the original window coordinates. Hide the projection for menus if the pointer feels offset. A controller works around this limitation. HDR and exclusive fullscreen are unsupported.
+### Good to know
 
-## Choosing a filter
+- **Created images smooth motion, but the picture arrives later.** The game still reacts at its own rate. At 60 fps, the delay grows from 8.4 to 33.5 ms. Turn frame generation off where reaction matters most.
+- **The pointer keeps the coordinates of the real window.** Stop Prism for menus if it feels offset.
+- **HDR and exclusive fullscreen are unsupported.**
+- **Follow the rules of online games** and stop if capture is blocked. Prism opens no game file, process or memory, but promises no protection from bans.
 
-Start with **Spatial**. It works out of the box and limits sharpening based on local contrast to reduce halos. Try the experimental AMD path if you want to compare moving edges and fine detail.
+## Add AMD FSR
 
-### Experimental AMD FSR 4.1
-
-Get the matching DirectX 12 libraries from [AMD’s signed SDK 2.4 distribution](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin). Verify both AMD Authenticode signatures and keep the files in a trusted directory. The public ZIP excludes these libraries.
+Scaling and frame generation work without it. For FSR, take the signed libraries from [AMD's SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin) and put them beside the program:
 
 ```text
 Prism.exe
 amd/
   amd_fidelityfx_loader_dx12.dll
   amd_fidelityfx_upscaler_dx12.dll
+  amd_fidelityfx_framegeneration_dx12.dll
 ```
 
-Press **Ctrl + Alt + F10**. The [AMD SDK](https://gpuopen.com/amd-fsr-sdk/) selects the available provider. Check the indicator for the version actually used. If initialization or dispatch fails, Prism falls back to spatial scaling.
+`--runtime "D:\AMD\FSR"` uses another folder. Prism offers the versions that AMD's library supports on your card. See [what to expect from each AMD card](docs/AMD.md), or measure it with `Prism.exe --bench`.
 
-Already have the DLLs? Point Prism at their directory from PowerShell.
+## See what limits your game
+
+Press **Ctrl + Alt + F8** in the game, play a minute with Prism and a minute without, then press the keys again.
 
 ```powershell
-.\Prism.exe --amd --runtime "D:\AMD\FSR"
+.\build\Prism.exe --report
 ```
 
-Prism sees the finished image, including the HUD. It estimates motion in 8 × 8 blocks, uses constant depth and supplies zero jitter. Ghosting and flicker are possible. Synchronization between DirectX 11 and 12 can also cost more time than rendering fewer pixels saves.
+The report compares frame times, graphics load and the cost of each Prism step. Recordings stay in `%LOCALAPPDATA%\Prism\logs` and hold no image, window title or server name. Frame times of the game need administrator rights or membership in the Windows group **Performance Log Users**.
 
-## Record performance
+## Where it stands
 
-Press **Ctrl + Alt + F8** in the game, with or without projection. Play a minute with projection off and a minute with it on, then press the keys again. From a source checkout, summarize the latest recording with Python 3.9 or newer.
+The engine is complete and passes its tests with generated scenes on a Radeon 890M at 120 Hz. **Real games, other graphics cards and long sessions still have to confirm it.** Check your computer with `Prism.exe --test`.
 
-```powershell
-python tools\analyze.py
-```
+Next steps:
 
-The report compares game frame times, GPU load and each Prism pass. Recordings stay in `%LOCALAPPDATA%\Prism\logs`. They contain timings and window sizes, never images, window titles or server names. Game frame times need administrator rights or membership in the Windows **Performance Log Users** group. Everything else works without it.
-
-## FiveM test results
-
-On a Radeon 890M, Prism processed a **1920 × 1080 FiveM window at 2880 × 1620** in a hidden diagnostic output. Both modes produced six non-black frames, with sample changes across all five consecutive pairs. The SDK reported **FSR 4.1.2**. No gameplay images were saved.
-
-This short test establishes capture and processing only. Fullscreen play, frame rate, latency and visual quality remain unverified. Follow server rules and stop if capture is blocked. No multiplayer approval or ban protection is implied.
-
-<details>
-<summary>Run diagnostics without a game</summary>
-
-```powershell
-.\Prism.exe --test
-.\Prism.exe --test --amd
-```
-
-The second command requires the AMD libraries. Tests check presentation through the Windows compositor, crop boundaries, uneven letterboxing, sharpness and motion history. A four-pixel synthetic translation matched 8,192 of 8,192 interior motion vectors. This does not predict quality on a complex scene.
-
-For an authorized window, pass its decimal window handle to `--probe` for monitor-sized output or `--probe-150` for 150% scaling up to 3840 × 2400. Add `--amd` to request the SDK. Both probes compare 144 samples per frame in memory across six frames. They do not measure FPS.
-
-</details>
-
-## Version 0.3 in progress
-
-The next version runs on a new engine with **frame generation**. The engine is complete and passes its tests with generated images, but it is **unverified in FiveM and other games**. The download above and the instructions on this page still belong to version 0.2. A settings window follows.
-
-- Prism's own frame generation creates up to three images between two real ones and needs no AMD files. In tests, a window at 30 to 100 fps filled a 120 Hz display.
-- Scaling to 2880 × 1800 takes about 0.3 ms of GPU time on a Radeon 890M, or 2 to 4 ms with frame generation.
-- The performance report is built in and works without Python.
-
-Created images make motion smoother, but the game reacts at its own rate and the image arrives later. See [every technology with its purpose and figures](docs/TECHNOLOGIES.md) and the [plan for each AMD card](docs/AMD.md).
-
-To try it, install [Go 1.25 or newer](https://go.dev/dl/), close version 0.2 and run this in a source checkout.
-
-```powershell
-go build -o build\prism-go.exe .\prism
-.\build\prism-go.exe
-```
-
-The keys stay the same. **Ctrl + Alt + F7** switches frame generation, and `--report` explains the newest recording.
+1. Play different games, record them and correct what the recordings show.
+2. Release version 0.3 and add a settings window. The engine already takes orders from [other programs](docs/PROTOCOL.md).
+3. Test more graphics cards, [AMD](docs/AMD.md) first, then NVIDIA and Intel.
+4. Improve created images around thin objects, small text above fast scenery, scrolling text and camera cuts.
+5. Align the pointer with the enlarged picture. Evaluate HDR and laptops with two graphics chips.
 
 ## Development
 
-[Build and test](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Technologies](docs/TECHNOLOGIES.md) · [Control protocol](docs/PROTOCOL.md) · [Roadmap](docs/ROADMAP.md) · [Agent guide](AGENTS.md)
-
-The [offline GTA V Legacy proxy](LEGACY.md) is a separate research prototype. **Do not run its installer for Prism or FiveM.**
-
-<p align="center"><img src="media/prism.gif" width="440" alt=""></p>
+[Build and test](.github/CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Technologies](docs/TECHNOLOGIES.md) · [Control protocol](docs/PROTOCOL.md) · [Security](.github/SECURITY.md)
 
 ## License
 
 **Free for noncommercial use.** The source code is public under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and share Prism, but not to make money. Copies up to version 0.2 were published under the MIT license and keep it.
 
-[Third-party notices](THIRD_PARTY.txt) · Independent project, unaffiliated with AMD, Rockstar or Cfx.re.
+[Third-party notices](THIRD_PARTY.txt) · Independent project, unaffiliated with AMD or any game.

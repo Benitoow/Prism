@@ -1,5 +1,0 @@
----
-description: Prism development and verification rules
-alwaysApply: true
----
-Read @AGENTS.md and @CONTRIBUTING.md before editing. Use the existing Windows capture and shader test fixtures.

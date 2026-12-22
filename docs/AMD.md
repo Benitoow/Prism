@@ -73,7 +73,7 @@ AMD Fluid Motion Frames in the driver also creates images. Turn it off for the g
 
 ## Plan
 
-1. **Confirm in FiveM on the 890M.** Frame rate, delay, image errors and long sessions.
+1. **Confirm in real games on the 890M.** Frame rate, delay, image errors and long sessions.
 2. **Collect `--bench` and `--test` results** from one card of each row above.
 3. **Older cards.** Check RX 5000, Vega and RX 500 for missing texture formats and Direct3D 11.4 support. `--test` shows both.
 4. **Laptops with two graphics chips.** Prism normally uses the chip that drives the display. Measure what the copy from the other one costs.
