@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -358,4 +359,9 @@ func TestLive(t *testing.T) {
 			}
 		})
 	}
+}
+
+func spread(values []float64) string {
+	return fmt.Sprintf("p50 %6.2f   p95 %6.2f   p99 %6.2f   max %7.2f ms",
+		median(values), quantile(values, .95), quantile(values, .99), slices.Max(values))
 }

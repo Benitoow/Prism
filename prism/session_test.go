@@ -101,3 +101,30 @@ func TestRepeatedStarts(t *testing.T) {
 		t.Errorf("%d starts added %d handles and %d MB", total-warm, moreHandles-handles, moreMegabytes-megabytes)
 	}
 }
+
+// Laptops lower the refresh rate on battery. The pace has to follow, whoever
+// gives the orders.
+func TestRefreshRateChange(t *testing.T) {
+	a := laboratory(t)
+	listener := a.outlet
+	defer func() { a.outlet = listener }()
+	for name, outlet := range map[string]*outlet{"program": listener, "console": nil} {
+		a.outlet = outlet
+		s, err := a.open(rect{0, 0, 480, 300})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.refresh++ // as if the display had changed since
+		a.announce = false
+		begin := ticks()
+		err = s.run(2500)
+		spent := milliseconds(ticks() - begin)
+		s.close()
+		if err != nil || spent > 2000 {
+			t.Errorf("%s: still projecting after %.0f ms (%v)", name, spent, err)
+		}
+		if !a.announce {
+			t.Errorf("%s: the next projection would keep its new refresh rate to itself", name)
+		}
+	}
+}

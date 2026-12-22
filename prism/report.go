@@ -345,11 +345,6 @@ func low(intervals []float64) float64 {
 	return 1000 / mean(sorted[len(sorted)-max(1, len(sorted)/100):])
 }
 
-func spread(values []float64) string {
-	return fmt.Sprintf("p50 %6.2f   p95 %6.2f   p99 %6.2f   max %7.2f ms",
-		median(values), quantile(values, .95), quantile(values, .99), slices.Max(values))
-}
-
 func (g *group) use(pick func(row) float64) float64 { return mean(collect(g.samples, pick)) }
 
 // busy is how much of the graphics card everything together used, in percent.

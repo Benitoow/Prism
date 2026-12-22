@@ -290,9 +290,10 @@ func (s *session) run(limit float64) error {
 			s.announce = true
 			return nil
 		}
-		if s.outlet != nil && milliseconds(now-s.meter.begin) >= 1000 {
+		if milliseconds(now-s.meter.begin) >= 1000 {
 			mode, _ := s.monitor.modes()
 			if max(mode.refresh, 30) != s.refresh {
+				s.announce = true
 				return nil // on battery, laptops may lower the refresh rate
 			}
 			s.say("stats", s.meter.read(now, s.refresh), "")
