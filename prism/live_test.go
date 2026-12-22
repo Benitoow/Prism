@@ -49,8 +49,8 @@ func scenery() []byte {
 // TestScene is the animated window that TestLive projects. Like a game, it is a
 // program of its own.
 func TestScene(t *testing.T) {
-	rate, err := strconv.ParseFloat(os.Getenv("PRISM_SCENE"), 64)
-	if err != nil {
+	var rate, load float64 // frames per second and milliseconds of GPU work in each
+	if n, _ := fmt.Sscan(os.Getenv("PRISM_SCENE"), &rate, &load); n < 2 {
 		t.Skip("started by TestLive")
 	}
 	runtime.LockOSThread()
@@ -70,6 +70,7 @@ func TestScene(t *testing.T) {
 	image := g.texture(formatRGBA8, scenePeriod+sceneWidth, sceneHeight, 0, stateCommon)
 	g.upload(allocator, image, scenery())
 	window.show(true)
+	burn := burden(g, load)
 	fmt.Println("window", uint64(window.window))
 	go func() { // stop with the test
 		os.Stdin.Read(make([]byte, 1))
@@ -82,6 +83,7 @@ func TestScene(t *testing.T) {
 		time.Sleep(time.Until(next))
 		window.drain(1, 100)
 		must("Reset", allocator.call(allocatorReset))
+		burn(allocator)
 		g.begin(allocator)
 		target, _ := window.target()
 		g.transition(stateCopyDest, target)
@@ -98,9 +100,40 @@ func TestScene(t *testing.T) {
 	}
 }
 
-func startScene(t *testing.T, rate float64) hwnd {
+// burden returns GPU work of some milliseconds, cut into pieces like the work
+// of a game.
+func burden(g *gpu, milliseconds float64) func(allocator *object) {
+	if milliseconds == 0 {
+		return func(*object) {}
+	}
+	p, err := newPipeline(g, nil, fit(1920, 1200, 1920, 1200), formatBGRA8, features{generate: generatePrism})
+	check(err)
+	allocator := g.allocator()
+	piece := func(allocator *object) {
+		g.begin(allocator)
+		g.bind()
+		p.create(&p.slots[0], p.slots[0].input, .5)
+		g.submit()
+	}
+	piece(allocator)
+	g.wait(g.signal())
+	const probe = 100
+	begin := time.Now()
+	for range probe {
+		piece(allocator)
+	}
+	g.wait(g.signal())
+	count := int(milliseconds/(time.Since(begin).Seconds()*1000/probe) + .5)
+	return func(allocator *object) {
+		for range count {
+			piece(allocator)
+		}
+	}
+}
+
+func startScene(t *testing.T, rate, load float64) hwnd {
 	scene := exec.Command(os.Args[0], "-test.run=^TestScene$", "-test.v", "-test.timeout=2m")
-	scene.Env = append(os.Environ(), fmt.Sprintf("PRISM_SCENE=%g", rate))
+	scene.Env = append(os.Environ(), fmt.Sprintf("PRISM_SCENE=%g %g", rate, load))
 	stop, _ := scene.StdinPipe()
 	output, _ := scene.StdoutPipe()
 	if err := scene.Start(); err != nil {
@@ -254,12 +287,19 @@ func TestLive(t *testing.T) {
 	roInitialize.Call(1)
 	seconds := 4.
 	for _, test := range []struct {
-		rate     float64
-		generate int
-	}{{60, generateOff}, {120, generateOff}, {144, generateOff}, {60, generatePrism}, {50, generatePrism},
-		{40, generatePrism}, {30, generatePrism}, {100, generatePrism}} {
-		t.Run(fmt.Sprintf("%g fps %s", test.rate, [...]string{"plain", "Prism", "AMD"}[test.generate]), func(t *testing.T) {
-			source := startScene(t, test.rate)
+		rate, load float64
+		generate   int
+	}{{60, 0, generateOff}, {120, 0, generateOff}, {144, 0, generateOff}, {60, 0, generatePrism}, {50, 0, generatePrism},
+		{40, 0, generatePrism}, {30, 0, generatePrism}, {100, 0, generatePrism},
+		// The graphics card is almost busy with the scene alone.
+		{60, 14, generateOff}, {60, 14, generatePrism}, {40, 21, generatePrism}} {
+		name := fmt.Sprintf("%g fps %s", test.rate, [...]string{"plain", "Prism", "AMD"}[test.generate])
+		if test.load > 0 {
+			name += " busy"
+		}
+		t.Run(name, func(t *testing.T) {
+			runtime.LockOSThread() // every subtest runs on a goroutine of its own
+			source := startScene(t, test.rate, test.load)
 			a := &app{settings: settings{generate: test.generate}, runtime: os.Getenv("PRISM_RUNTIME")}
 			defer a.release()
 			if _, err := a.device(); err != nil {
