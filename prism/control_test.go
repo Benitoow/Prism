@@ -185,7 +185,13 @@ func TestControl(t *testing.T) {
 		p.give(`"do":"record"`)
 		p.wait("recording", `"active":true`)
 		p.wait("stats", `"captured"`, `"refresh"`, `"gpu"`)
-		time.Sleep(1100 * time.Millisecond)
+		// The first sample comes a second after Windows has opened its counters.
+		sampled := func() bool {
+			return strings.Contains(string(p.ask(`"do":"report"`).Data), `"size":[320,200]`)
+		}
+		for limit := time.Now().Add(8 * time.Second); !sampled() && time.Now().Before(limit); {
+			time.Sleep(50 * time.Millisecond)
+		}
 		p.give(`"do":"record"`)
 		p.wait("recording", `"active":false`)
 		if n := p.accept(`"do":"recordings"`); strings.Count(string(n.Data), `"file"`) != 1 {
