@@ -2,10 +2,12 @@
 
 ## Prism
 
-1. Measure end-to-end latency and GPU time at equal output sizes. Separate capture, processing, synchronization and presentation costs.
-2. Check motion on scrolling text, thin geometry, occlusions and camera cuts. Compare both filters using identical inputs.
-3. Test focus transitions, display changes, high DPI and cursor alignment. Evaluate HDR separately.
-4. Profile allocator waits and texture copies before introducing multiple frames in flight.
+1. **Play FiveM with the new engine.** Record with and without projection. Check the frame rate, the delay, errors in created images and a session of at least one hour.
+2. **Release version 0.3** once that holds, then remove the C++ version in `external/`.
+3. **Add a settings window** as a separate program that controls the engine through [`--serve`](PROTOCOL.md).
+4. **Test more graphics cards.** The [plan for AMD cards](AMD.md) lists them. NVIDIA and Intel follow.
+5. **Improve created images** around thin objects, scrolling text and camera cuts.
+6. **Align the pointer** with the enlarged image. Evaluate HDR and laptops with two graphics chips.
 
 ## Offline research
 

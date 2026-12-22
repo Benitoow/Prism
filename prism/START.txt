@@ -1,0 +1,29 @@
+PRISM / WINDOWS X64
+
+Extract outside the game folder. Launch Prism.exe and leave its window open.
+Set the game to windowed mode below the resolution of the monitor and focus it.
+
+Ctrl + Alt + F11    Start or stop
+Ctrl + Alt + F7     Change frame generation
+Ctrl + Alt + F10    Change upscaling
+Ctrl + Alt + F9     Change sharpness
+Ctrl + Alt + F8     Start or stop a performance recording
+Ctrl + Alt + F12    Quit
+
+Prism pauses while the game is in the background and continues with it.
+The mouse keeps the coordinates of the real window. Stop Prism for menus if
+the pointer feels offset.
+
+Prism.exe --test      Check this computer
+Prism.exe --bench     Measure every feature on this graphics card
+Prism.exe --report    Explain the newest recording
+
+Spatial scaling and Prism's frame generation work out of the box. For AMD FSR,
+put the signed files of AMD's SDK 2.4 in a folder named amd beside Prism.exe:
+
+  amd_fidelityfx_loader_dx12.dll
+  amd_fidelityfx_upscaler_dx12.dll
+  amd_fidelityfx_framegeneration_dx12.dll
+
+Free for noncommercial use, see LICENSE.
+https://github.com/Benitoow/Prism

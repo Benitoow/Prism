@@ -2,7 +2,23 @@
 
 Prism and the offline research proxy are distinct targets. See the [README](README.md) for user-facing instructions.
 
-## Prism
+## Prism engine 0.3
+
+Built with Go 1.27.5 and checked on 2026-12-22 with a Radeon 890M, driver 32.0.32031.5009 and a 120 Hz display. All checks use generated images and windows. [Technologies](docs/TECHNOLOGIES.md) has the figures and how they were measured.
+
+| Check | Result |
+|---|---|
+| Unit tests, also with Direct3D validation | Passed |
+| Self-test without AMD files | 3 of 3 passed |
+| Self-test with AMD files | 8 of 8 passed with FSR 4.1.2, 3.1.6, 2.3.4 and AMD FG 3.1.6 |
+| Projections of a moving window, eleven rates and loads | Passed |
+| Control by another program: orders, errors, lost connection | Passed |
+| AMD's part fails during a projection | Prism continues with its own features |
+| 81 starts in a row | Memory grew from 162 to 167 MB, handles settled |
+
+**Not verified:** FiveM and other games, other graphics cards, sessions longer than a few minutes, HDR, laptops with two active graphics chips and AMD Fluid Motion Frames at the same time. On 2026-12-21 an older build ended twice without a message during the live test. The cause is unknown and no later run repeated it.
+
+## Prism 0.2
 
 Release x64 built on MSVC 19.44, Windows SDK 10.0.26100.0 and CMake 3.31.6. All 12 CTest cases passed with the optional AMD runtime on a Radeon 890M. The FSR 2 fork emits C4190, X3078 and X3203 warnings and a CMP0116 deprecation notice.
 
@@ -21,20 +37,6 @@ Release x64 built on MSVC 19.44, Windows SDK 10.0.26100.0 and CMake 3.31.6. All 
 The hardware tests reported SDK provider 4.1.2 on Ryzen AI 9 HX 370, Windows driver 32.0.32031.5009. The 1200p and 1800p gray samples returned FP16 red 0x37f4 and 0x37f2. The exact model is inferred from AMD documentation.
 
 A separate short external FiveM probe produced six changing frames per mode at 150% scaling. Performance, latency and prolonged visible gameplay remain unverified. No server approval is implied.
-
-## Go version in progress
-
-Built with Go 1.27.5 and checked on the same Radeon 890M at 120 Hz with driver 32.0.32031.5009. All checks use generated images. FiveM, the hotkeys, the status window and long sessions remain untested.
-
-| Check | Result |
-|---|---|
-| Self-test with and without AMD files, Direct3D validation on | Passed |
-| Created image against the real one, 1920 × 1200, five scenes | Prism 45.7, 37.9, 37.7, 37.7 and 30.7 dB. AMD FG 3.1.6 30.9, 29.2, 35.2, 30.7 and 32.2 dB |
-| GPU time per captured image, 1920 × 1200 to 2880 × 1800 | Spatial with Prism FG 2.5 ms, spatial with AMD FG 7.4 ms |
-| Images on screen from a window at 30, 40, 50 and 60 fps | 60, 80, 100 and 119 per second |
-| Delay after the original window | One refresh. With frame generation 17 ms at 30 to 50 fps and 25 ms at 60 fps |
-
-The live test ended without output twice. Fourteen further runs did not reproduce it.
 
 ## Legacy research
 

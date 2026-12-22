@@ -2,7 +2,7 @@
 
 Prism scales a windowed game to fill your monitor. It captures the selected window with **Windows Graphics Capture**, sharpens the image on the GPU and presents it through DirectX. The game keeps keyboard focus and its files stay untouched.
 
-**[Download Prism for Windows x64](https://github.com/Benitoow/Prism/releases/latest)** · [Quick start](#quick-start) · [AMD FSR setup](#experimental-amd-fsr-41) · [FiveM test results](#fivem-test-results)
+**[Download Prism for Windows x64](https://github.com/Benitoow/Prism/releases/latest)** · [Quick start](#quick-start) · [AMD FSR setup](#experimental-amd-fsr-41) · [FiveM test results](#fivem-test-results) · [Version 0.3 in progress](#version-03-in-progress)
 
 ## Quick start
 
@@ -89,9 +89,28 @@ For an authorized window, pass its decimal window handle to `--probe` for monito
 
 </details>
 
+## Version 0.3 in progress
+
+The next version runs on a new engine with **frame generation**. The engine is complete and passes its tests with generated images, but it is **unverified in FiveM and other games**. The download above and the instructions on this page still belong to version 0.2. A settings window follows.
+
+- Prism's own frame generation creates up to three images between two real ones and needs no AMD files. In tests, a window at 30 to 100 fps filled a 120 Hz display.
+- Scaling to 2880 × 1800 takes about 0.3 ms of GPU time on a Radeon 890M, or 2 to 4 ms with frame generation.
+- The performance report is built in and works without Python.
+
+Created images make motion smoother, but the game reacts at its own rate and the image arrives later. See [every technology with its purpose and figures](docs/TECHNOLOGIES.md) and the [plan for each AMD card](docs/AMD.md).
+
+To try it, install [Go 1.25 or newer](https://go.dev/dl/), close version 0.2 and run this in a source checkout.
+
+```powershell
+go build -o build\prism-go.exe .\prism
+.\build\prism-go.exe
+```
+
+The keys stay the same. **Ctrl + Alt + F7** switches frame generation, and `--report` explains the newest recording.
+
 ## Development
 
-[Build and test](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Agent guide](AGENTS.md)
+[Build and test](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [Technologies](docs/TECHNOLOGIES.md) · [Control protocol](docs/PROTOCOL.md) · [Roadmap](docs/ROADMAP.md) · [Agent guide](AGENTS.md)
 
 The [offline GTA V Legacy proxy](LEGACY.md) is a separate research prototype. **Do not run its installer for Prism or FiveM.**
 
