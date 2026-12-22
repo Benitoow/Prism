@@ -11,16 +11,28 @@ import (
 
 // offscreen stands in for the display in tests and measurements.
 type offscreen struct {
-	image  *texture
-	handle uintptr
+	images  []*texture
+	handles []uintptr
+	count   int // presented so far
 }
 
-func newOffscreen(g *gpu, width, height uint32) *offscreen {
-	image := g.texture(formatRGBA8, width, height, flagRender, stateCommon)
-	return &offscreen{image: image, handle: g.renderTarget(image)}
+func newOffscreen(g *gpu, width, height uint32, images int) *offscreen {
+	o := &offscreen{}
+	for range images {
+		image := g.texture(formatRGBA8, width, height, flagRender, stateCommon)
+		o.images, o.handles = append(o.images, image), append(o.handles, g.renderTarget(image))
+	}
+	return o
 }
-func (o *offscreen) target() (*texture, uintptr) { return o.image, o.handle }
-func (o *offscreen) present(uint32)              {}
+
+func (o *offscreen) target() (*texture, uintptr) {
+	i := o.count % len(o.images)
+	return o.images[i], o.handles[i]
+}
+func (o *offscreen) present(uint32) { o.count++ }
+
+// shown returns a presented image. Zero is the newest one.
+func (o *offscreen) shown(age int) *texture { return o.images[(o.count-1-age)%len(o.images)] }
 
 func location(resource *object, format, width, height uint32) textureLocation {
 	const placed, alignment = 1, 256
@@ -86,6 +98,7 @@ type shot struct {
 	object [2]float64 // a box in front of it, in pixels
 	zoom   float64    // relative size change
 	sky    bool       // the upper half is even, with thin poles in front
+	smooth bool       // antialiased, like most games
 }
 
 var shots = []shot{
@@ -128,27 +141,40 @@ func (s shot) draw(width, height int, time float64) []byte {
 	size := h / 4
 	left, top := w*.55+s.object[0]*time, h*.4+s.object[1]*time
 	scale := math.Pow(1+s.zoom, -time)
+	scene := func(x, y float64) [3]float64 {
+		if x >= left && x < left+size && y >= top && y < top+size {
+			shade := .3 + .7*smoothNoise(x-left, y-top, 6)
+			return [3]float64{.2 * shade, .35 * shade, .95 * shade}
+		}
+		u := (x-w/2)*scale + w/2 - s.pan[0]*time
+		v := (y-h/2)*scale + h/2 - s.pan[1]*time
+		if s.sky && v < h*.55 {
+			const distance = 230
+			cell := int(math.Floor(u / distance))
+			if at := u - distance*(float64(cell)+.6*noise(cell, 1)); at >= 0 && at < 3+12*noise(cell, 2) {
+				return [3]float64{.12, .13, .15}
+			}
+			return [3]float64{.85 - v/h*.2, .62 - v/h*.1, .45}
+		}
+		base := .45*smoothNoise(u, v, 128) + .3*smoothNoise(u, v, 32) + .15*smoothNoise(u, v, 8) + .1*smoothNoise(u, v, 2)
+		c := [3]float64{.2 + .7*smoothNoise(v, u, 64), .25 + .6*smoothNoise(u, v, 64), base}
+		if (int(math.Floor(u/64))+int(math.Floor(v/64)))%5 == 0 { // hard edges, like buildings
+			c = [3]float64{c[0] * .45, c[1] * .45, c[2] * .45}
+		}
+		return c
+	}
 	row := func(j int) {
 		for i := range width {
 			x, y := float64(i), float64(j)
-			u := (x-w/2)*scale + w/2 - s.pan[0]*time
-			v := (y-h/2)*scale + h/2 - s.pan[1]*time
-			base := .45*smoothNoise(u, v, 128) + .3*smoothNoise(u, v, 32) + .15*smoothNoise(u, v, 8) + .1*smoothNoise(u, v, 2)
-			c := [3]float64{.2 + .7*smoothNoise(v, u, 64), .25 + .6*smoothNoise(u, v, 64), base}
-			if (int(math.Floor(u/64))+int(math.Floor(v/64)))%5 == 0 { // hard edges, like buildings
-				c = [3]float64{c[0] * .45, c[1] * .45, c[2] * .45}
-			}
-			if s.sky && v < h*.55 {
-				c = [3]float64{.85 - v/h*.2, .62 - v/h*.1, .45}
-				const distance = 230
-				cell := int(math.Floor(u / distance))
-				if at := u - distance*(float64(cell)+.6*noise(cell, 1)); at >= 0 && at < 3+12*noise(cell, 2) {
-					c = [3]float64{.12, .13, .15}
+			c := scene(x, y)
+			if s.smooth {
+				c = [3]float64{}
+				for k := range 16 { // sixteen samples per pixel
+					part := scene(x+float64(k%4)/4-.375, y+float64(k/4)/4-.375)
+					for l := range c {
+						c[l] += part[l] / 16
+					}
 				}
-			}
-			if x >= left && x < left+size && y >= top && y < top+size {
-				shade := .3 + .7*smoothNoise(x-left, y-top, 6)
-				c = [3]float64{.2 * shade, .35 * shade, .95 * shade}
 			}
 			panel := y > h*.8 && y < h*.95
 			if x > w/32 && x < w/5 && (panel || y > h*.1 && y < h*.2) {
@@ -194,31 +220,40 @@ func fidelity(rgba, bgra []byte) float64 {
 	return 10 * math.Log10(255*255/(sum/float64(len(rgba)/4*3)))
 }
 
-// quality creates the image between two frames of a shot. It returns how close
-// that is to the real one, and how close a plain mix of both frames would be.
-func quality(g *gpu, api *amd, s shot, width, height int, kind int) (score, plain float64, err error) {
+// likeness compares a created image with the real one of the same moment.
+type likeness struct {
+	moment       float64
+	score, plain float64 // in decibels, and for a plain mix of both frames
+}
+
+// quality creates images between two frames of a shot and rates each of them.
+func quality(g *gpu, api *amd, s shot, width, height int, kind, images int) (rated []likeness, err error) {
 	size := [2]uint32{uint32(width), uint32(height)}
 	r, err := newRig(g, api, fit(size[0], size[1], size[0], size[1]), size, features{generate: kind})
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	defer r.close()
 	err = attempt(func() {
+		const frames = 5
+		spread := plan{images, images}
 		var before, after []byte
-		for i := range 5 {
+		for i := range frames {
 			before, after = after, s.draw(width, height, float64(i))
-			r.feed(after, 0, false)
+			r.feed(after, 0, false, spread)
 		}
-		truth := s.draw(width, height, 3.5)
-		score = fidelity(g.download(r.allocator, r.p.generated), truth)
-		mixed := make([]byte, len(truth))
-		for i := range mixed {
-			from := i - i%4 + [4]int{2, 1, 0, 3}[i%4] // BGRA to RGBA
-			mixed[i] = byte((int(before[from]) + int(after[from])) / 2)
+		for i := range images - 1 {
+			moment := float64(spread.moment(i))
+			truth := s.draw(width, height, frames-2+moment)
+			mixed := make([]byte, len(truth))
+			for i := range mixed {
+				from := i - i%4 + [4]int{2, 1, 0, 3}[i%4] // BGRA to RGBA
+				mixed[i] = byte(float64(before[from])*(1-moment) + float64(after[from])*moment + .5)
+			}
+			rated = append(rated, likeness{moment, fidelity(g.download(r.allocator, r.out.shown(images-1-i)), truth), fidelity(mixed, truth)})
 		}
-		plain = fidelity(mixed, truth)
 	})
-	return score, plain, err
+	return rated, err
 }
 
 // cost is what one captured frame takes on the GPU, in milliseconds.
@@ -256,7 +291,7 @@ func measure(g *gpu, api *amd, size params, canvas [2]uint32, want features, ima
 			g.list.call(listCopyResource, uintptr(unsafe.Pointer(s.input.resource)), uintptr(unsafe.Pointer(image.resource)))
 			g.transition(stateCommon, s.input, image)
 			g.submit()
-			_, err := p.process(s, request{elapsed: 1000. / 60, sharpness: .25, generate: true, show: true, hold: 1}, r.out)
+			_, err := p.process(s, request{elapsed: 1000. / 60, sharpness: .25, generate: true, plan: plan{2, 2}}, r.out)
 			check(err)
 		}
 		g.idle()

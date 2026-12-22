@@ -1,4 +1,4 @@
-// Compiled at startup with the system D3DCompiler. gpu.go lists the entry points.
+// shaders_test.go compiles this file into shaders/. gpu.go lists the entry points.
 #define SAMPLER "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
 #define COMPUTE "RootConstants(num32BitConstants=10, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0, numDescriptors=4)), " SAMPLER
 #define GRAPHICS "RootConstants(num32BitConstants=10, b0), DescriptorTable(SRV(t0)), " SAMPLER
@@ -8,7 +8,7 @@ cbuffer Params : register(b0) {
     uint2 target;    // scaled image, or grid of the motion passes
     uint2 padding;   // centers the scaled image on the display
     float scale;     // image pixels per texel of the motion passes
-    float anchor;    // moment the vectors belong to: 1 is now, .5 is halfway
+    float anchor;    // moment between the images: 0 is the previous one, 1 is now
     float sharpness;
     uint flag;       // no usable previous image
 };
@@ -365,11 +365,27 @@ void vectors(uint3 id : SV_DispatchThreadID) {
     velocity[id.xy] = flag ? 0 : -motion[id.xy/2].xy;
 }
 
-// ---- The image halfway between the previous and the current one.
+// ---- The image at the anchor moment between the previous and the current one.
 RWTexture2D<unorm float4> middle : register(u0);
 
 float differs(float3 a, float3 b) { return widest(abs(a - b)); }
 float alike(float3 a, float3 b) { return 1 - smoothstep(.03, .1, differs(a, b)); }
+
+// Catmull-Rom filter from five samples. Plain linear samples between pixels are
+// soft, so created images would pulse among the sharp real ones.
+float3 crisp(Texture2D<float4> source, float2 p) {
+    float2 middle = floor(p - .5) + .5, f = p - middle;
+    float2 before = f*(-.5 + f*(1 - .5*f)), after = f*f*(-.5 + .5*f);
+    float2 second = f*(.5 + f*(2 - 1.5*f)), inner = 1 - before - after;
+    float2 low = (middle - 1)/size, mid = (middle + second/inner)/size, high = (middle + 2)/size;
+    float4 sum = 0;
+    sum += float4(source.SampleLevel(linearClamp, mid, 0).rgb, 1) * inner.x*inner.y;
+    sum += float4(source.SampleLevel(linearClamp, float2(low.x, mid.y), 0).rgb, 1) * before.x*inner.y;
+    sum += float4(source.SampleLevel(linearClamp, float2(high.x, mid.y), 0).rgb, 1) * after.x*inner.y;
+    sum += float4(source.SampleLevel(linearClamp, float2(mid.x, low.y), 0).rgb, 1) * inner.x*before.y;
+    sum += float4(source.SampleLevel(linearClamp, float2(mid.x, high.y), 0).rgb, 1) * inner.x*after.y;
+    return saturate(sum.rgb/sum.a);
+}
 
 [RootSignature(COMPUTE)]
 [numthreads(8,8,1)]
@@ -377,7 +393,8 @@ void blend(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= size)) return;
     float2 p = id.xy + .5;
     float4 m = motion[uint2(p*target/size)];
-    float2 from = (p - .5*scale*m.xy)/size, to = (p + .5*scale*m.xy)/size;
+    float2 start = p - anchor*scale*m.xy, end = p + (1-anchor)*scale*m.xy;
+    float2 from = start/size, to = end/size;
     float3 a = older.SampleLevel(linearClamp, from, 0).rgb;
     float3 b = newer.SampleLevel(linearClamp, to, 0).rgb;
     float3 current = newer[id.xy].rgb, past = older[id.xy].rgb;
@@ -388,9 +405,10 @@ void blend(uint3 id : SV_DispatchThreadID) {
     // must not be dragged along. The plain average is the last resort.
     float trustA = max(smoothstep(.004, .03, differs(a, left)), max(alike(a, current), alike(a, past)));
     float trustB = max(smoothstep(.004, .03, differs(b, ahead)), max(alike(b, current), alike(b, past)));
-    float weightA = inside(from) ? (1 - saturate(m.w)) * trustA : 0;
-    float weightB = inside(to) ? (1 - saturate(-m.w)) * trustB : 0;
-    float3 c = (a*weightA + b*weightB + .001*(current+past))/(weightA + weightB + .002);
+    // The closer image needs less movement, so mistakes show less in it.
+    float weightA = inside(from) ? (1 - saturate(m.w)) * trustA * (1 - anchor) : 0;
+    float weightB = inside(to) ? (1 - saturate(-m.w)) * trustB * anchor : 0;
+    float3 c = (crisp(older, start)*weightA + crisp(newer, end)*weightB + .001*(current+past))/(weightA + weightB + .002);
     // Unchanged pixels are interface elements or resting scenery. Keep them
     // exact, unless an object crossed an even background here in between.
     float changed = smoothstep(.004, .02, differs(current, past));

@@ -106,8 +106,6 @@ const (
 	infoQueueClear        = 4
 	infoQueueGetMessage   = 5
 	infoQueueCount        = 8
-	blobPointer           = 3
-	blobSize              = 4
 )
 
 var (

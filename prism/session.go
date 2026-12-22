@@ -131,46 +131,6 @@ func (a *app) describe() string {
 		upscaling, [...]string{"off", "Prism", "AMD"}[a.generate], a.strength*25)
 }
 
-// pace decides when created images help. They need room between two captured
-// ones, so a game that already fills the display's refresh rate gains nothing.
-type pace struct {
-	refresh  float64 // milliseconds
-	interval float64 // smoothed time between captured images
-	room     bool
-}
-
-func (p *pace) update(elapsed float64, reset bool) {
-	if reset || p.interval == 0 {
-		p.interval = elapsed
-	}
-	p.interval += (elapsed - p.interval) * .1
-	limit := 1.9
-	if p.room {
-		limit = 1.7 // do not flicker around the limit
-	}
-	p.room = p.interval >= limit*p.refresh
-}
-
-// hold is how many refreshes a created image stays, about half the interval.
-func (p *pace) hold() uint32 { return uint32(max(1, p.interval/(2*p.refresh)+.1)) }
-
-// reserve keeps one image waiting while captured ones arrive unevenly, so a
-// late one leaves no gap. It costs a refresh of delay, so it ends when unused.
-type reserve struct{ unused int }
-
-// skip reports whether to leave out a created image to catch up.
-func (r *reserve) skip(waiting int) bool {
-	r.unused++
-	if waiting == 0 {
-		r.unused = 0
-	}
-	if r.unused < 60 {
-		return false
-	}
-	r.unused = 0
-	return true
-}
-
 type outcome int
 
 const (
@@ -190,7 +150,6 @@ type session struct {
 	overlay  *overlay
 	pipeline *pipeline
 	pace     pace
-	reserve  reserve
 	behind   bool  // diagnostics keep the overlay behind other windows
 	last     int64 // time of the previous captured image
 	count    int
@@ -226,7 +185,7 @@ func (a *app) open(source hwnd, bounds rect, behind bool) (s *session, err error
 		return s, errors.New("This window size is unsupported.")
 	}
 	s.crop = box{uint32(x), uint32(y), 0, uint32(x + w), uint32(y + h), 1}
-	if s.overlay, err = newOverlay(g, bounds, !behind); err != nil {
+	if s.overlay, err = newOverlay(g, bounds, !behind, mostImages); err != nil {
 		return s, err
 	}
 	mode, _ := s.monitor.modes()
@@ -288,7 +247,7 @@ func (s *session) greet() {
 	} else {
 		details += fmt.Sprintf("   →   %d × %d", p.params.target[0], p.params.target[1])
 	}
-	if p.generates() {
+	if p.generated != nil {
 		details += "    ·    FG " + p.generation()
 	}
 	mode, saved := s.monitor.modes()
@@ -340,10 +299,7 @@ func (s *session) run(limit float64) (outcome, error) {
 			return stopped, errors.New("The window stopped sending images.")
 		}
 		// Waiting images only add delay. Take the newest one when they are gone.
-		allowed := 0
-		if s.creates() {
-			allowed = 1
-		}
+		allowed := s.pace.reserve()
 		if s.overlay.backlog() > allowed {
 			if !s.overlay.drain(allowed, 100) {
 				continue
@@ -372,9 +328,6 @@ func (s *session) run(limit float64) (outcome, error) {
 	return stopped, nil
 }
 
-// creates reports whether created images are due between the captured ones.
-func (s *session) creates() bool { return s.pipeline.generates() && s.pace.room }
-
 // step processes and presents one captured image.
 func (s *session) step(f *frame) (err error) {
 	acquired, arrived := ticks(), s.capture.arrival.at.Load()
@@ -384,26 +337,25 @@ func (s *session) step(f *frame) (err error) {
 		elapsed = 1000. / 60
 	}
 	s.last = f.time
-	s.pace.update(elapsed/float64(1+f.skipped), reset)
-	p, count := s.pipeline, s.count
+	p, count, waiting := s.pipeline, s.count, s.overlay.backlog()
 	s.count++
+	s.pace.limit = p.most(mostImages)
+	s.pace.update(elapsed/float64(1+f.skipped), reset)
+	plan := s.pace.plan(elapsed, waiting)
 	var spent timings
-	made, hold, waiting := false, s.pace.hold(), s.overlay.backlog()
+	created := 0
 	err = attempt(func() {
 		slot, previous := p.advance()
 		spent = previous
 		p.take(slot, f.image(), s.crop)
-		create := s.creates()
-		made, err = p.process(slot, request{elapsed: float32(max(1, elapsed)), sharpness: float32(s.strength) * .25,
-			reset: reset, generate: create, show: create && !s.reserve.skip(waiting), hold: hold}, s.overlay)
+		created, err = p.process(slot, request{elapsed: float32(max(1, elapsed)), sharpness: float32(s.strength) * .25,
+			reset: reset, generate: s.pace.room, plan: plan}, s.overlay)
 		check(err)
 	})
 	if err != nil {
 		return err
 	}
-	if made {
-		s.created++
-	}
+	s.created += created
 	if len(p.notes) > 0 {
 		s.report()
 		s.announce = true
@@ -412,7 +364,7 @@ func (s *session) step(f *frame) (err error) {
 		s.overlay.show(s.behind)
 	}
 	if s.recorder.active() {
-		s.row(f, count, made, hold, waiting, arrived, acquired, spent)
+		s.row(f, count, created, plan, waiting, arrived, acquired, spent)
 	}
 	if s.announce && !s.behind {
 		s.greet()
@@ -421,7 +373,7 @@ func (s *session) step(f *frame) (err error) {
 	return nil
 }
 
-func (s *session) row(f *frame, count int, made bool, hold uint32, waiting int, arrived, acquired int64, spent timings) {
+func (s *session) row(f *frame, count, created int, plan plan, waiting int, arrived, acquired int64, spent timings) {
 	r := &s.recorder
 	if count > 0 {
 		r.line(`{"k":"g","id":%d,"motion":%.4f,"upscale":%.4f,"make":%.4f,"scale":%.4f}`,
@@ -432,10 +384,10 @@ func (s *session) row(f *frame, count int, made bool, hold uint32, waiting int, 
 	if on.present > 0 {
 		when = r.at(on.time)
 	}
-	r.line(`{"k":"f","id":%d,"t":%.3f,"arr":%.3f,"cap":%.3f,"skip":%d,"cpu":%.3f,"made":%t,"hold":%d,"wait":%d,`+
+	r.line(`{"k":"f","id":%d,"t":%.3f,"arr":%.3f,"cap":%.3f,"skip":%d,"cpu":%.3f,"made":%d,"span":%d,"wait":%d,`+
 		`"pc":%d,"sc":%d,"st":%.3f,"behind":%d}`,
 		count, r.at(acquired), r.at(arrived), float64(f.time)/10000-r.origin, f.skipped, milliseconds(ticks()-acquired),
-		made, hold, waiting, s.overlay.last(), on.present, when, on.behind)
+		created, plan.refreshes, waiting, s.overlay.last(), on.present, when, on.behind)
 }
 
 // project enlarges a window until the user stops it, leaves it or quits.

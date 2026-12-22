@@ -1,56 +1,32 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 	"syscall"
 	"unsafe"
 )
 
-//go:embed prism.hlsl
-var shaderSource []byte
+// The passes of prism.hlsl, compiled ahead because that takes seconds.
+// shaders_test.go writes them and notices when the source changes.
+//
+//go:embed shaders/*.dxbc
+var compiled embed.FS
 
 var (
 	createDevice11 = system("d3d11.dll").NewProc("D3D11CreateDevice")
 	createDevice12 = system("d3d12.dll").NewProc("D3D12CreateDevice")
 	debugInterface = system("d3d12.dll").NewProc("D3D12GetDebugInterface")
-	compile        = system("d3dcompiler_47.dll").NewProc("D3DCompile")
 )
 
 var computePasses = []string{"pyramid", "explore", "search", "fill", "refine", "vectors", "blend"}
 
-// shaders are compiled once, in the background, while the user opens a game.
-var shaders = sync.OnceValues(func() (map[string][]byte, error) {
-	compiled := map[string][]byte{}
-	profiles := map[string]string{"cover": "vs_5_0", "enlarge": "ps_5_0"}
-	for _, name := range computePasses {
-		profiles[name] = "cs_5_0"
-	}
-	for name, profile := range profiles {
-		entry, target := append([]byte(name), 0), append([]byte(profile), 0)
-		var code, message *object
-		r, _, _ := compile.Call(uintptr(unsafe.Pointer(&shaderSource[0])), uintptr(len(shaderSource)),
-			0, 0, 0, uintptr(unsafe.Pointer(&entry[0])), uintptr(unsafe.Pointer(&target[0])),
-			1<<15, 0, uintptr(unsafe.Pointer(&code)), uintptr(unsafe.Pointer(&message)))
-		if int32(r) < 0 {
-			return nil, fmt.Errorf("shader %s: %s", name, blob(message))
-		}
-		message.release()
-		compiled[name] = blob(code)
-		code.release()
-	}
-	return compiled, nil
-})
-
-func blob(o *object) []byte {
-	if o == nil {
-		return nil
-	}
-	data := o.call(blobPointer)
-	return append([]byte(nil), unsafe.Slice(*(**byte)(unsafe.Pointer(&data)), o.call(blobSize))...)
+func shader(name string) []byte {
+	code, err := compiled.ReadFile("shaders/" + name + ".dxbc")
+	check(err)
+	return code
 }
 
 type texture struct {
@@ -196,23 +172,23 @@ func (g *gpu) allocator() *object {
 }
 
 func (g *gpu) pipelines() {
-	code, err := shaders()
-	check(err)
-	signature := func(shader []byte) *object {
+	signature := func(name string) *object {
+		code := shader(name)
 		return g.make("CreateRootSignature", deviceCreateSignature, &iidSignature, 0,
-			uintptr(unsafe.Pointer(&shader[0])), uintptr(len(shader)))
+			uintptr(unsafe.Pointer(&code[0])), uintptr(len(code)))
 	}
-	shader := func(name string) bytecode {
-		return bytecode{unsafe.Pointer(&code[name][0]), uintptr(len(code[name]))}
+	pass := func(name string) bytecode {
+		code := shader(name)
+		return bytecode{unsafe.Pointer(&code[0]), uintptr(len(code))}
 	}
 	g.passes = map[string]*object{}
-	g.compute = signature(code["pyramid"])
+	g.compute = signature("pyramid")
 	for _, name := range computePasses {
-		desc := computeDesc{signature: g.compute, shader: shader(name)}
+		desc := computeDesc{signature: g.compute, shader: pass(name)}
 		g.passes[name] = g.make("CreateComputePipelineState", deviceCreateCompute, &iidPipeline, uintptr(unsafe.Pointer(&desc)))
 	}
-	g.graphics = signature(code["enlarge"])
-	desc := graphicsDesc{signature: g.graphics, vertex: shader("cover"), pixel: shader("enlarge"),
+	g.graphics = signature("enlarge")
+	desc := graphicsDesc{signature: g.graphics, vertex: pass("cover"), pixel: pass("enlarge"),
 		sampleMask: ^uint32(0), topology: 3, count: 1, sample: sample{1, 0}}
 	desc.raster.fill, desc.raster.cull, desc.raster.depthClip = 3, 1, 1
 	desc.blend.targets[0].mask = 15

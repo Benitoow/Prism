@@ -42,7 +42,7 @@ func (m *motion) read(slot int) {
 // track holds the motion as seen from one moment between the two images.
 type track struct {
 	*motion
-	anchor float32
+	anchor float32 // the moment: 0 is the older image, 1 the newer one
 	blocks [levels]*texture
 	filled [2]*texture // the previous motion starts the next search
 	detail *texture    // motion at half size
@@ -51,14 +51,8 @@ type track struct {
 	refine [2]uintptr
 }
 
-// Moments for track.
-const (
-	momentHalfway = .5
-	momentNow     = 1
-)
-
-func (m *motion) track(anchor float32) *track {
-	g, t := m.g, &track{motion: m, anchor: anchor}
+func (m *motion) track() *track {
+	g, t := m.g, &track{motion: m}
 	for level := range levels {
 		w, h := m.grid(level)
 		t.blocks[level] = g.texture(formatRGBA16F, (w+3)/4, (h+3)/4, flagUnordered, stateComputeRead)
@@ -83,8 +77,10 @@ func (m *motion) track(anchor float32) *track {
 	return t
 }
 
-// find follows the content from the other slot's image to this one.
-func (t *track) find(slot int) {
+// find follows the content from the other slot's image to this one, as seen
+// from a moment between them.
+func (t *track) find(slot int, moment float32) {
+	t.anchor = moment
 	t.pass("explore", levels-1, t.search[slot][levels-1], t.blocks[levels-1])
 	for level := levels - 2; level >= 0; level-- {
 		t.pass("search", level, t.search[slot][level], t.blocks[level])

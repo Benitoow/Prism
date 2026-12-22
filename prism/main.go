@@ -93,7 +93,6 @@ func main() {
 }
 
 func (a *app) interact() error {
-	go shaders() // ready before the first projection
 	fmt.Printf("PRISM %s   Hold Ctrl + Alt and press:\n", version)
 	for _, k := range hotkeys {
 		const control, alt, noRepeat = 2, 1, 0x4000

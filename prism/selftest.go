@@ -38,7 +38,7 @@ func (a *app) selfTest() error {
 	}{
 		{"window to screen", a.testProjection},
 		{"borders and sharpness", func() (string, error) { return testScaling(g) }},
-		{"frame generation", func() (string, error) { return testGeneration(g, a.api, generatePrism) }},
+		{"frame generation", func() (string, error) { return testGeneration(g, a.api, generatePrism, mostImages) }},
 	}
 	if a.upscale > 0 || a.generate == generateAMD {
 		if a.api == nil {
@@ -58,7 +58,7 @@ func (a *app) selfTest() error {
 			steps = append(steps, struct {
 				name string
 				run  func() (string, error)
-			}{"AMD FG " + a.api.generators[0].name, func() (string, error) { return testGeneration(g, a.api, generateAMD) }})
+			}{"AMD FG " + a.api.generators[0].name, func() (string, error) { return testGeneration(g, a.api, generateAMD, 2) }})
 		}
 	}
 	failed := 0
@@ -175,7 +175,7 @@ func newRig(g *gpu, api *amd, size params, canvas [2]uint32, want features) (*ri
 	}
 	r := &rig{g: g, p: p}
 	defer g.lend(&r.scope)()
-	r.out, r.allocator = newOffscreen(g, canvas[0], canvas[1]), g.allocator()
+	r.out, r.allocator = newOffscreen(g, canvas[0], canvas[1], mostImages), g.allocator()
 	return r, nil
 }
 
@@ -186,16 +186,16 @@ func (r *rig) close() {
 }
 
 // feed processes one image. Reset marks a break in time.
-func (r *rig) feed(pixels []byte, sharpness float32, reset bool) (generated bool) {
+func (r *rig) feed(pixels []byte, sharpness float32, reset bool, spread plan) (created int) {
 	s, _ := r.p.advance()
 	r.g.upload(r.allocator, s.input, pixels)
-	generated, err := r.p.process(s, request{elapsed: 1000. / 60, sharpness: sharpness, reset: reset, generate: true, show: true, hold: 1}, r.out)
+	created, err := r.p.process(s, request{elapsed: 1000. / 60, sharpness: sharpness, reset: reset, generate: true, plan: spread}, r.out)
 	check(err)
 	r.g.idle()
 	if len(r.p.notes) > 0 {
 		check(errors.New(r.p.notes[0]))
 	}
-	return generated
+	return created
 }
 
 // pattern is gray noise with a plain margin, moved left by offset pixels.
@@ -224,8 +224,8 @@ func testScaling(g *gpu) (note string, err error) {
 	defer r.close()
 	err = attempt(func() {
 		plain := func(sharpness float32) bitmap {
-			r.feed(pattern(w, h, 0), sharpness, false)
-			return bitmap{W, H, g.download(r.allocator, r.out.image)}
+			r.feed(pattern(w, h, 0), sharpness, false, plan{1, 1})
+			return bitmap{W, H, g.download(r.allocator, r.out.shown(0))}
 		}
 		first := plain(0)
 		for x := range W {
@@ -291,16 +291,16 @@ func testVectors(g *gpu, api *amd) (note string, err error) {
 		return share / ((w - 48) * (h - 48))
 	}
 	err = attempt(func() {
-		r.feed(pattern(w, h, 0), 0, false)
+		r.feed(pattern(w, h, 0), 0, false, plan{1, 1})
 		if rest := aligned(0, 0); rest < 1 {
 			check(fmt.Errorf("the first image already moves (%.0f%%)", 100-rest*100))
 		}
-		r.feed(pattern(w, h, shift), 0, false)
+		r.feed(pattern(w, h, shift), 0, false, plan{1, 1})
 		moved := aligned(shift, 0)
 		if moved < .9 {
 			check(fmt.Errorf("only %.0f%% of the vectors point back by %d pixels", moved*100, shift))
 		}
-		r.feed(pattern(w, h, 0), 0, true)
+		r.feed(pattern(w, h, 0), 0, true, plan{1, 1})
 		if rest := aligned(0, 0); rest < 1 {
 			check(errors.New("motion survives a reset"))
 		}
@@ -320,9 +320,9 @@ func testUpscaler(g *gpu, api *amd, version int) (note string, err error) {
 	err = attempt(func() {
 		still := shot{}
 		for range 6 {
-			r.feed(still.draw(w, h, 0), 0, false)
+			r.feed(still.draw(w, h, 0), 0, false, plan{1, 1})
 		}
-		score := fidelity(g.download(r.allocator, r.out.image), enlarged(still.draw(w, h, 0), w, h, W, H))
+		score := fidelity(g.download(r.allocator, r.out.shown(0)), enlarged(still.draw(w, h, 0), w, h, W, H))
 		if score < 25 {
 			check(fmt.Errorf("the image differs from its source (%.1f dB)", score))
 		}
@@ -343,18 +343,23 @@ func enlarged(pixels []byte, w, h, W, H int) []byte {
 	return result
 }
 
-// testGeneration checks the created image against the real one in between.
-func testGeneration(g *gpu, api *amd, kind int) (note string, err error) {
+// testGeneration checks created images against the real ones in between and
+// names the worst of each shot.
+func testGeneration(g *gpu, api *amd, kind, images int) (note string, err error) {
 	const w, h = 960, 600
 	for _, s := range shots {
-		score, plain, err := quality(g, api, s, w, h, kind)
+		rated, err := quality(g, api, s, w, h, kind, images)
 		if err != nil {
 			return "", err
 		}
-		note += fmt.Sprintf("%s %.0f dB   ", s.name, score)
-		if score < plain+2 {
-			return "", fmt.Errorf("%s: %.1f dB, no better than mixing both images (%.1f dB)", s.name, score, plain)
+		worst := math.Inf(1)
+		for _, r := range rated {
+			if r.score < r.plain+2 {
+				return "", fmt.Errorf("%s at %.2f: %.1f dB, no better than mixing both images (%.1f dB)", s.name, r.moment, r.score, r.plain)
+			}
+			worst = min(worst, r.score)
 		}
+		note += fmt.Sprintf("%s %.0f dB   ", s.name, worst)
 	}
 	return note, nil
 }

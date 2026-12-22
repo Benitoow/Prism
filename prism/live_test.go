@@ -61,7 +61,7 @@ func TestScene(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.close()
-	window, err := newOverlay(g, rect{0, 0, sceneWidth, sceneHeight}, false)
+	window, err := newOverlay(g, rect{0, 0, sceneWidth, sceneHeight}, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

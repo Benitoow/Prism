@@ -18,11 +18,11 @@ import (
 // session.go, which docs/ARCHITECTURE.md explains.
 type row struct {
 	K, Mode, Frames, GPU, Driver          string
-	Presents, Made, FG, AC                bool
+	Presents, FG, AC                      bool
 	T, B, CPU                             float64
 	W, H, OW, OH, DW, DH, SW, SH, HZ      uint32
 	Arr, Cap, ST                          float64
-	Skip, PC, SC, Behind                  uint32
+	Skip, Made, PC, SC, Behind            uint32
 	Motion, Upscale, Make, Scale          float64
 	Game, Prism, DWM, Other, Codec, Clock float64
 	VRAM, Free                            float64
@@ -273,9 +273,7 @@ func (g *group) describe(out io.Writer) {
 	created, replaced := 0, 0
 	for _, r := range g.captured {
 		replaced += int(r.Skip)
-		if r.Made {
-			created++
-		}
+		created += int(r.Made)
 	}
 	fmt.Fprintf(out, "Prism   %d captured   %d created   %d replaced by newer ones", len(g.captured), created, replaced)
 	if g.during > 0 {

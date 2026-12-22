@@ -6,26 +6,23 @@ import (
 	"unsafe"
 )
 
-const (
-	backBuffers = 4
-	queued      = 3 // images Windows may hold: a late one, then a created and a real one
-)
-
 // overlay is Prism's window. Clicks pass through and it never takes the focus.
 type overlay struct {
 	scope
 	window   hwnd
 	bounds   rect
 	swap     *object
-	images   [backBuffers]*texture
-	handles  [backBuffers]uintptr
+	images   []*texture
+	handles  []uintptr
 	waitable syscall.Handle
 	waiting  int // presented images that Windows has not used yet
 }
 
-func newOverlay(g *gpu, bounds rect, topmost bool) (o *overlay, err error) {
-	// The waitable object starts with one signal for each place in the queue.
-	o = &overlay{bounds: bounds, waiting: queued}
+// newOverlay makes room for a number of images per captured one.
+func newOverlay(g *gpu, bounds rect, topmost bool, images int) (o *overlay, err error) {
+	// A late image may still wait when the next ones arrive. The waitable object
+	// starts with one signal for each place in the queue.
+	o = &overlay{bounds: bounds, waiting: images + 1}
 	if err = attempt(func() { o.open(g, topmost) }); err != nil {
 		o.close()
 		return nil, err
@@ -35,6 +32,8 @@ func newOverlay(g *gpu, bounds rect, topmost bool) (o *overlay, err error) {
 
 func (o *overlay) open(g *gpu, topmost bool) {
 	defer g.lend(&o.scope)()
+	queued := uint32(o.waiting)
+	buffers := queued + 1 // the last one is on screen
 	style := uint32(styleLayered | styleTransparent)
 	if topmost {
 		style |= styleTopmost
@@ -56,20 +55,20 @@ func (o *overlay) open(g *gpu, topmost bool) {
 	defer factory.release()
 	const renderTarget, flipDiscard, latencyWaitable = 0x20, 4, 64
 	desc := swapChainDesc{width: uint32(o.bounds.width()), height: uint32(o.bounds.height()), format: formatRGBA8,
-		sample: sample{1, 0}, usage: renderTarget, count: backBuffers, effect: flipDiscard, flags: latencyWaitable}
+		sample: sample{1, 0}, usage: renderTarget, count: buffers, effect: flipDiscard, flags: latencyWaitable}
 	must("CreateSwapChainForHwnd", factory.call(dxgiCreateSwapChain, uintptr(unsafe.Pointer(g.queue)), uintptr(o.window),
 		uintptr(unsafe.Pointer(&desc)), 0, 0, uintptr(unsafe.Pointer(&swap))))
 	defer swap.release()
 	o.swap = o.own(swap.query(&iidSwapChain3))
-	must("SetMaximumFrameLatency", o.swap.call(swapSetMaximumLatency, queued))
+	must("SetMaximumFrameLatency", o.swap.call(swapSetMaximumLatency, uintptr(queued)))
 	o.waitable = syscall.Handle(o.swap.call(swapGetWaitable))
 	o.later(func() { syscall.CloseHandle(o.waitable) })
-	for i := range o.images {
+	for i := range buffers {
 		image := &texture{format: formatRGBA8, width: desc.width, height: desc.height, state: stateCommon}
 		must("GetBuffer", o.swap.call(swapGetBuffer, uintptr(i), uintptr(unsafe.Pointer(&iidResource)),
 			uintptr(unsafe.Pointer(&image.resource))))
 		o.own(image.resource)
-		o.images[i], o.handles[i] = image, g.renderTarget(image)
+		o.images, o.handles = append(o.images, image), append(o.handles, g.renderTarget(image))
 	}
 }
 
@@ -114,6 +113,8 @@ func (o *overlay) show(behind bool) {
 	}
 	showWindow.Call(uintptr(o.window), showNoActivate)
 }
+
+func (o *overlay) hide() { showWindow.Call(uintptr(o.window), 0) }
 
 // shown describes the newest image that reached the screen.
 type shown struct {
