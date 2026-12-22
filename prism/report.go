@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // row is one line of a recording. The names match the keys in record.go and
@@ -19,6 +20,7 @@ import (
 type row struct {
 	K, Mode, Frames, GPU, Driver          string
 	Presents, FG, AC                      bool
+	Schema                                int
 	T, B, CPU                             float64
 	W, H, OW, OH, DW, DH, SW, SH, HZ      uint32
 	Arr, Cap, ST                          float64
@@ -28,40 +30,159 @@ type row struct {
 	VRAM, Free                            float64
 }
 
-// report compares the game with and without Prism and breaks down the cost.
-func report(path string) error {
+// analysis is what a recording tells about the game with and without Prism.
+type analysis struct {
+	File     string    `json:"file"`
+	Seconds  float64   `json:"seconds"`
+	GPU      string    `json:"gpu,omitempty"`
+	Driver   string    `json:"driver,omitempty"`
+	Presents bool      `json:"presents"` // the frame times of the game are known
+	Groups   []summary `json:"groups"`
+	Ignored  int       `json:"ignored"` // seconds with the game in the background
+	Findings []string  `json:"findings"`
+}
+
+// summary covers all the time spent with one setup.
+type summary struct {
+	Name      string         `json:"name"`
+	Upscaling string         `json:"upscaling,omitempty"` // empty without projection
+	Frames    string         `json:"frames,omitempty"`
+	Size      [2]uint32      `json:"size"`
+	Target    [2]uint32      `json:"target,omitzero"`
+	Seconds   int            `json:"seconds"`
+	Game      *gameSummary   `json:"game,omitempty"`
+	System    *systemSummary `json:"system,omitempty"`
+	Prism     *prismSummary  `json:"prism,omitempty"`
+	Times     []timeSummary  `json:"times"`
+}
+
+type gameSummary struct {
+	FPS      float64 `json:"fps"`
+	Low      float64 `json:"low"` // average of the slowest 1% of frames
+	Stutters int     `json:"stutters"`
+}
+
+// systemSummary holds averages. Shares are in percent and sizes in megabytes.
+type systemSummary struct {
+	Game      float64 `json:"game"` // of the graphics card
+	Prism     float64 `json:"prism"`
+	Desktop   float64 `json:"desktop"`
+	Other     float64 `json:"other"`
+	Video     float64 `json:"video"`
+	Processor float64 `json:"processor"`
+	Clock     float64 `json:"clock"` // of the processor, against its base clock
+	Memory    float64 `json:"memory"`
+	Free      float64 `json:"free"` // of the main memory
+}
+
+type prismSummary struct {
+	Captured int     `json:"captured"`
+	Created  int     `json:"created"`
+	Replaced int     `json:"replaced"`        // by newer images before Prism used them
+	Shown    float64 `json:"shown,omitempty"` // images per second on screen
+}
+
+type timeSummary struct {
+	Name string  `json:"name"`
+	P50  float64 `json:"p50"` // milliseconds
+	P95  float64 `json:"p95"`
+	P99  float64 `json:"p99"`
+	Max  float64 `json:"max"`
+}
+
+// analyze reads a recording, by default the newest. A bare name belongs to the
+// folder of automatic recordings.
+func analyze(path string) (*analysis, error) {
 	if path == "" {
 		path = newestRecording()
 	}
 	if path == "" {
-		return errors.New("No recording found. Press Ctrl + Alt + F8 in the game first.")
+		return nil, errors.New("No recording found. Press Ctrl + Alt + F8 in the game first.")
+	}
+	if filepath.Base(path) == path {
+		if inside := filepath.Join(recordings(), path); fileExists(inside) {
+			path = inside
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer file.Close()
 	rows, err := readRows(file)
 	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 || rows[0].K != "start" || rows[0].Schema != schema {
+		return nil, errors.New("This is not a recording made by this version of Prism.")
+	}
+	groups, ignored := split(rows)
+	a := &analysis{File: filepath.Base(path), Seconds: rows[len(rows)-1].T / 1000, GPU: rows[0].GPU, Driver: rows[0].Driver,
+		Presents: rows[0].Presents, Groups: []summary{}, Ignored: ignored, Findings: findings(groups)}
+	for _, g := range groups {
+		a.Groups = append(a.Groups, g.summary())
+	}
+	if len(a.Findings) == 0 {
+		a.Findings = []string{"Nothing stands out."}
+	}
+	return a, nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func printReport(path string, out io.Writer) error {
+	a, err := analyze(path)
+	if err != nil {
 		return err
 	}
-	if len(rows) == 0 || rows[0].K != "start" {
-		return errors.New("This is not a recording made by this version of Prism.")
+	fmt.Fprintf(out, "%s: %.0f s\n", a.File, a.Seconds)
+	if card := strings.TrimSpace(a.GPU + "   " + a.Driver); card != "" {
+		fmt.Fprintln(out, card)
 	}
-	fmt.Printf("%s: %.0f s\n", filepath.Base(path), rows[len(rows)-1].T/1000)
-	summarize(rows, os.Stdout)
+	if !a.Presents {
+		fmt.Fprintln(out, "Game frame times were unavailable during this recording.")
+	}
+	for _, s := range a.Groups {
+		s.print(out)
+	}
+	fmt.Fprintln(out, "\n== Findings")
+	for _, note := range a.Findings {
+		fmt.Fprintln(out, "-", note)
+	}
+	if a.Ignored > 0 {
+		fmt.Fprintf(out, "- Ignored %d s with the game in the background.\n", a.Ignored)
+	}
 	return nil
 }
 
-func newestRecording() (newest string) {
-	var latest int64
+// savedRecording is a file in the folder of automatic recordings.
+type savedRecording struct {
+	File  string    `json:"file"`
+	Bytes int64     `json:"bytes"`
+	Time  time.Time `json:"time"`
+}
+
+// listRecordings starts with the newest one.
+func listRecordings() []savedRecording {
+	list := []savedRecording{}
 	files, _ := filepath.Glob(filepath.Join(recordings(), "prism-*.jsonl"))
 	for _, file := range files {
-		if info, err := os.Stat(file); err == nil && info.ModTime().UnixNano() > latest {
-			newest, latest = file, info.ModTime().UnixNano()
+		if info, err := os.Stat(file); err == nil {
+			list = append(list, savedRecording{filepath.Base(file), info.Size(), info.ModTime()})
 		}
 	}
-	return newest
+	slices.SortFunc(list, func(a, b savedRecording) int { return b.Time.Compare(a.Time) })
+	return list
+}
+
+func newestRecording() string {
+	if list := listRecordings(); len(list) > 0 {
+		return filepath.Join(recordings(), list[0].File)
+	}
+	return ""
 }
 
 // readRows sorts by time, because trace events reach the file up to a second
@@ -236,57 +357,93 @@ func (g *group) busy() float64 {
 	return g.use(func(r row) float64 { return r.Game + r.Prism + r.DWM + r.Other })
 }
 
-func (g *group) describe(out io.Writer) {
-	fmt.Fprintf(out, "\n== %s", g.setup)
-	if g.mode != "" {
-		fmt.Fprintf(out, " to %d x %d", g.target[0], g.target[1])
-	}
-	fmt.Fprintf(out, " | %d s\n", len(g.samples))
-	line := func(name string, values []float64) {
+func (g *group) summary() summary {
+	s := summary{Name: g.setup.String(), Upscaling: g.mode, Frames: g.frames, Size: [2]uint32{g.width, g.height},
+		Target: g.target, Seconds: len(g.samples), Times: []timeSummary{}}
+	add := func(name string, values []float64) {
 		if len(values) > 0 && quantile(values, .95) > .01 {
-			fmt.Fprintf(out, "  %-18s %s\n", name, spread(values))
+			s.Times = append(s.Times, timeSummary{name, median(values), quantile(values, .95), quantile(values, .99), slices.Max(values)})
 		}
 	}
 	if len(g.intervals) > 0 {
-		stutters, limit := 0, max(2*median(g.intervals), 25)
+		s.Game = &gameSummary{FPS: 1000 / mean(g.intervals), Low: low(g.intervals)}
+		limit := max(2*median(g.intervals), 25)
 		for _, v := range g.intervals {
 			if v > limit {
-				stutters++
+				s.Game.Stutters++
 			}
 		}
-		fmt.Fprintf(out, "Game    %.1f fps   1%% low %.1f fps   %d stutters\n", 1000/mean(g.intervals), low(g.intervals), stutters)
-		line("frame time", g.intervals)
-		line("Present call", g.blocked)
+		add("frame time", g.intervals)
+		add("Present call", g.blocked)
 	}
 	if len(g.samples) > 0 {
-		fmt.Fprintf(out, "GPU     game %.0f%%   Prism %.0f%%   desktop %.0f%%   other %.0f%%   video %.0f%%\n",
-			g.use(func(r row) float64 { return r.Game }), g.use(func(r row) float64 { return r.Prism }),
-			g.use(func(r row) float64 { return r.DWM }), g.use(func(r row) float64 { return r.Other }),
-			g.use(func(r row) float64 { return r.Codec }))
-		fmt.Fprintf(out, "System  CPU %.0f%% at %.0f%% of its base clock   video memory %.0f MB   free memory %.0f MB\n",
-			g.use(func(r row) float64 { return r.CPU }), g.use(func(r row) float64 { return r.Clock }),
-			g.use(func(r row) float64 { return r.VRAM }), g.use(func(r row) float64 { return r.Free }))
+		s.System = &systemSummary{
+			Game:      g.use(func(r row) float64 { return r.Game }),
+			Prism:     g.use(func(r row) float64 { return r.Prism }),
+			Desktop:   g.use(func(r row) float64 { return r.DWM }),
+			Other:     g.use(func(r row) float64 { return r.Other }),
+			Video:     g.use(func(r row) float64 { return r.Codec }),
+			Processor: g.use(func(r row) float64 { return r.CPU }),
+			Clock:     g.use(func(r row) float64 { return r.Clock }),
+			Memory:    g.use(func(r row) float64 { return r.VRAM }),
+			Free:      g.use(func(r row) float64 { return r.Free }),
+		}
 	}
 	if len(g.captured) == 0 {
-		return
+		return s
 	}
-	created, replaced := 0, 0
+	s.Prism = &prismSummary{Captured: len(g.captured)}
 	for _, r := range g.captured {
-		replaced += int(r.Skip)
-		created += int(r.Made)
+		s.Prism.Replaced += int(r.Skip)
+		s.Prism.Created += int(r.Made)
 	}
-	fmt.Fprintf(out, "Prism   %d captured   %d created   %d replaced by newer ones", len(g.captured), created, replaced)
 	if g.during > 0 {
-		fmt.Fprintf(out, "   %.1f per second on screen", g.shown*1000/g.during)
+		s.Prism.Shown = g.shown * 1000 / g.during
 	}
-	fmt.Fprintln(out)
-	line("wait before start", collect(g.captured, func(r row) float64 { return max(0, r.T-r.Arr) }))
-	line("processor", collect(g.captured, func(r row) float64 { return r.CPU }))
-	line("capture to screen", g.latency)
-	line("GPU motion", collect(g.gpu, func(r row) float64 { return r.Motion }))
-	line("GPU upscaling", collect(g.gpu, func(r row) float64 { return r.Upscale }))
-	line("GPU created frame", collect(g.gpu, func(r row) float64 { return r.Make }))
-	line("GPU scaling", collect(g.gpu, func(r row) float64 { return r.Scale }))
+	add("wait before start", collect(g.captured, func(r row) float64 { return max(0, r.T-r.Arr) }))
+	add("processor", collect(g.captured, func(r row) float64 { return r.CPU }))
+	add("capture to screen", g.latency)
+	add("GPU motion", collect(g.gpu, func(r row) float64 { return r.Motion }))
+	add("GPU upscaling", collect(g.gpu, func(r row) float64 { return r.Upscale }))
+	add("GPU created frame", collect(g.gpu, func(r row) float64 { return r.Make }))
+	add("GPU scaling", collect(g.gpu, func(r row) float64 { return r.Scale }))
+	return s
+}
+
+func (s summary) print(out io.Writer) {
+	fmt.Fprintf(out, "\n== %s", s.Name)
+	if s.Upscaling != "" {
+		fmt.Fprintf(out, " to %d x %d", s.Target[0], s.Target[1])
+	}
+	fmt.Fprintf(out, " | %d s\n", s.Seconds)
+	times := s.Times
+	show := func(names ...string) {
+		for len(times) > 0 && slices.Contains(names, times[0].Name) {
+			t := times[0]
+			fmt.Fprintf(out, "  %-18s p50 %6.2f   p95 %6.2f   p99 %6.2f   max %7.2f ms\n", t.Name, t.P50, t.P95, t.P99, t.Max)
+			times = times[1:]
+		}
+	}
+	if g := s.Game; g != nil {
+		fmt.Fprintf(out, "Game    %.1f fps   1%% low %.1f fps   %d stutters\n", g.FPS, g.Low, g.Stutters)
+		show("frame time", "Present call")
+	}
+	if y := s.System; y != nil {
+		fmt.Fprintf(out, "GPU     game %.0f%%   Prism %.0f%%   desktop %.0f%%   other %.0f%%   video %.0f%%\n",
+			y.Game, y.Prism, y.Desktop, y.Other, y.Video)
+		fmt.Fprintf(out, "System  CPU %.0f%% at %.0f%% of its base clock   video memory %.0f MB   free memory %.0f MB\n",
+			y.Processor, y.Clock, y.Memory, y.Free)
+	}
+	if p := s.Prism; p != nil {
+		fmt.Fprintf(out, "Prism   %d captured   %d created   %d replaced by newer ones", p.Captured, p.Created, p.Replaced)
+		if p.Shown > 0 {
+			fmt.Fprintf(out, "   %.1f per second on screen", p.Shown)
+		}
+		fmt.Fprintln(out)
+		for _, t := range times {
+			show(t.Name)
+		}
+	}
 }
 
 // findings points out what limits the frame rate.
@@ -341,28 +498,4 @@ func findings(groups []*group) (notes []string) {
 		}
 	}
 	return notes
-}
-
-func summarize(rows []row, out io.Writer) {
-	if card := strings.TrimSpace(rows[0].GPU + "   " + rows[0].Driver); card != "" {
-		fmt.Fprintln(out, card)
-	}
-	if !rows[0].Presents {
-		fmt.Fprintln(out, "Game frame times were unavailable during this recording.")
-	}
-	groups, ignored := split(rows)
-	for _, g := range groups {
-		g.describe(out)
-	}
-	fmt.Fprintln(out, "\n== Findings")
-	notes := findings(groups)
-	if len(notes) == 0 {
-		notes = []string{"Nothing stands out."}
-	}
-	if ignored > 0 {
-		notes = append(notes, fmt.Sprintf("Ignored %d s with the game in the background.", ignored))
-	}
-	for _, note := range notes {
-		fmt.Fprintln(out, "-", note)
-	}
 }

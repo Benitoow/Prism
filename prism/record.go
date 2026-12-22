@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -18,6 +17,7 @@ import (
 // Window titles, paths and images stay out of the file.
 type recorder struct {
 	file    *os.File
+	path    string
 	target  hwnd
 	process uint32
 	origin  float64
@@ -29,6 +29,9 @@ type recorder struct {
 	pending bytes.Buffer
 	written int
 }
+
+// schema grows when a key changes its meaning. Since 3, made counts images.
+const schema = 3
 
 const largestRecording = 512 << 20
 
@@ -59,7 +62,7 @@ func (r *recorder) start(target hwnd, path string, g *gpu) error {
 	if err != nil {
 		return err
 	}
-	r.file, r.target, r.process, r.origin = file, target, process, milliseconds(ticks())
+	r.file, r.path, r.target, r.process, r.origin = file, path, target, process, milliseconds(ticks())
 	r.written, r.quit = 0, make(chan struct{})
 	r.trace = newTrace(process, func(c presentCall) {
 		r.line(`{"k":"p","t":%.3f,"b":%.3f,"v":%d}`, r.at(c.start), milliseconds(c.end-c.start), c.interval)
@@ -67,10 +70,7 @@ func (r *recorder) start(target hwnd, path string, g *gpu) error {
 	if g == nil {
 		g = &gpu{}
 	}
-	r.line(`{"k":"start","t":0,"schema":2,"presents":%t,"gpu":%q,"driver":%q}`, r.trace != nil, g.name, g.driver)
-	if r.trace == nil {
-		fmt.Println("Game frame times unavailable. Add this account to Performance Log Users.")
-	}
+	r.line(`{"k":"start","t":0,"schema":%d,"presents":%t,"gpu":%q,"driver":%q}`, schema, r.trace != nil, g.name, g.driver)
 	r.worker.Go(r.sampling)
 	return nil
 }
@@ -108,7 +108,12 @@ func (r *recorder) flush() {
 func (r *recorder) sampling() {
 	c := newCounters(counterGPU, counterMemory, counterProcessor, counterClock)
 	defer c.close()
-	compositors := processes("dwm.exe")
+	var compositors []int
+	for id, name := range programs() {
+		if strings.EqualFold(name, "dwm.exe") {
+			compositors = append(compositors, int(id))
+		}
+	}
 	second := time.NewTicker(time.Second)
 	defer second.Stop()
 	for {
@@ -165,21 +170,4 @@ func (r *recorder) sample(c *counters, compositors []int) {
 		r.at(ticks()), game, prism, dwm, other, codec, c.sum(counterProcessor), c.sum(counterClock),
 		c.sum(counterMemory)/(1<<20), memory.available>>20, power[0] == 1, foreground() == r.target,
 		client.width(), client.height(), mode.width, mode.height, mode.refresh, saved.width, saved.height)
-}
-
-// processes lists the identifiers of running programs with a name.
-func processes(name string) (ids []int) {
-	const all = 2
-	snapshot, err := syscall.CreateToolhelp32Snapshot(all, 0)
-	if err != nil {
-		return nil
-	}
-	defer syscall.CloseHandle(snapshot)
-	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
-	for err = syscall.Process32First(snapshot, &entry); err == nil; err = syscall.Process32Next(snapshot, &entry) {
-		if strings.EqualFold(syscall.UTF16ToString(entry.ExeFile[:]), name) {
-			ids = append(ids, int(entry.ProcessID))
-		}
-	}
-	return ids
 }

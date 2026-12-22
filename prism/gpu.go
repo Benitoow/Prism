@@ -67,6 +67,9 @@ func newGPU(priority int32) (g *gpu, err error) {
 	return g, nil
 }
 
+// lost reports whether the driver restarted, which ends every device.
+func (g *gpu) lost() bool { return int32(g.device.call(deviceRemovedReason)) < 0 }
+
 func (g *gpu) open(priority int32) {
 	debug := os.Getenv("PRISM_DEBUG") != ""
 	if debug {

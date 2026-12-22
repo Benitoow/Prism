@@ -1,6 +1,7 @@
 package main
 
 import (
+	"syscall"
 	"testing"
 	"unsafe"
 )
@@ -17,6 +18,9 @@ func TestNativeLayouts(t *testing.T) {
 		prepare   amdPrepare
 		generate  amdGenerateFrame
 		location  textureLocation
+		tracing   traceProperties
+		source    traceSource
+		event     traceEvent
 	)
 	for name, pair := range map[string][2]uintptr{
 		"D3D12_COMMAND_QUEUE_DESC":                {unsafe.Sizeof(queueDesc{}), 16},
@@ -50,6 +54,24 @@ func TestNativeLayouts(t *testing.T) {
 		"DEVMODEW refresh":                        {unsafe.Offsetof(mode.refresh), 184},
 		"WNDCLASSW":                               {unsafe.Sizeof(windowClass{}), 72},
 		"MSG":                                     {unsafe.Sizeof(message{}), 48},
+		"EVENT_TRACE_PROPERTIES clock":            {unsafe.Offsetof(tracing.clock), 40},
+		"EVENT_TRACE_PROPERTIES flags":            {unsafe.Offsetof(tracing.flags), 44},
+		"EVENT_TRACE_PROPERTIES mode":             {unsafe.Offsetof(tracing.mode), 64},
+		"EVENT_TRACE_PROPERTIES flush":            {unsafe.Offsetof(tracing.flush), 68},
+		"EVENT_TRACE_PROPERTIES file":             {unsafe.Offsetof(tracing.fileOffset), 112},
+		"EVENT_TRACE_PROPERTIES name":             {unsafe.Offsetof(tracing.nameOffset), 116},
+		"EVENT_TRACE_PROPERTIES":                  {unsafe.Offsetof(tracing.name), 120},
+		"EVENT_TRACE_LOGFILEW":                    {unsafe.Sizeof(source), 448},
+		"EVENT_TRACE_LOGFILEW mode":               {unsafe.Offsetof(source.mode), 28},
+		"EVENT_TRACE_LOGFILEW callback":           {unsafe.Offsetof(source.record), 424},
+		"EVENT_RECORD":                            {unsafe.Sizeof(event), 112},
+		"EVENT_RECORD time":                       {unsafe.Offsetof(event.time), 16},
+		"EVENT_RECORD id":                         {unsafe.Offsetof(event.id), 40},
+		"EVENT_RECORD length":                     {unsafe.Offsetof(event.length), 86},
+		"EVENT_RECORD data":                       {unsafe.Offsetof(event.data), 96},
+		"ENABLE_TRACE_PARAMETERS":                 {unsafe.Sizeof(traceParameters{}), 48},
+		"EVENT_FILTER_DESCRIPTOR":                 {unsafe.Sizeof(traceFilter{}), 16},
+		"PROCESSENTRY32W":                         {unsafe.Sizeof(syscall.ProcessEntry32{}), 568},
 		"FfxApiResource":                          {unsafe.Sizeof(amdResource{}), 48},
 		"ffxCreateContextDescUpscale":             {unsafe.Sizeof(amdUpscale{}), 48},
 		"ffxDispatchDescUpscale":                  {unsafe.Sizeof(upscale), 432},

@@ -18,7 +18,7 @@ func TestQuality(t *testing.T) {
 	for _, s := range append([]shot{soft}, shots...) {
 		t.Run(strings.ReplaceAll(s.name, " ", "-"), func(t *testing.T) {
 			for _, images := range []int{2, 3, 4} {
-				rated, err := quality(g, nil, s, 640, 400, generatePrism, images)
+				rated, err := quality(g, nil, s, 640, 400, framesPrism, images)
 				if err != nil {
 					t.Fatal(err)
 				}

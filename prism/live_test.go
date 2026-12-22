@@ -106,7 +106,7 @@ func burden(g *gpu, milliseconds float64) func(allocator *object) {
 	if milliseconds == 0 {
 		return func(*object) {}
 	}
-	p, err := newPipeline(g, nil, fit(1920, 1200, 1920, 1200), formatBGRA8, features{generate: generatePrism})
+	p, err := newPipeline(g, nil, fit(1920, 1200, 1920, 1200), formatBGRA8, features{frames: framesPrism})
 	check(err)
 	allocator := g.allocator()
 	piece := func(allocator *object) {
@@ -284,23 +284,24 @@ func TestLive(t *testing.T) {
 	stayAwake.Call(continuous | system | display)
 	defer stayAwake.Call(continuous)
 	setDpiAwareness.Call(^uintptr(3))
-	roInitialize.Call(1)
 	seconds := 4.
 	for _, test := range []struct {
 		rate, load float64
-		generate   int
-	}{{60, 0, generateOff}, {120, 0, generateOff}, {144, 0, generateOff}, {60, 0, generatePrism}, {50, 0, generatePrism},
-		{40, 0, generatePrism}, {30, 0, generatePrism}, {100, 0, generatePrism},
+		frames     string
+	}{{60, 0, framesOff}, {120, 0, framesOff}, {144, 0, framesOff}, {60, 0, framesPrism}, {50, 0, framesPrism},
+		{40, 0, framesPrism}, {30, 0, framesPrism}, {100, 0, framesPrism},
 		// The graphics card is almost busy with the scene alone.
-		{60, 14, generateOff}, {60, 14, generatePrism}, {40, 21, generatePrism}} {
-		name := fmt.Sprintf("%g fps %s", test.rate, [...]string{"plain", "Prism", "AMD"}[test.generate])
+		{60, 14, framesOff}, {60, 14, framesPrism}, {40, 21, framesPrism}} {
+		name := fmt.Sprintf("%g fps %s", test.rate, test.frames)
 		if test.load > 0 {
 			name += " busy"
 		}
 		t.Run(name, func(t *testing.T) {
 			runtime.LockOSThread() // every subtest runs on a goroutine of its own
 			source := startScene(t, test.rate, test.load)
-			a := &app{settings: settings{generate: test.generate}, runtime: os.Getenv("PRISM_RUNTIME")}
+			a := newApp()
+			a.Frames, a.runtime = test.frames, os.Getenv("PRISM_RUNTIME")
+			a.study(source)
 			defer a.release()
 			if _, err := a.device(); err != nil {
 				t.Skip(err)
@@ -309,16 +310,16 @@ func TestLive(t *testing.T) {
 			if err := a.recorder.start(source, log, a.gpu); err != nil {
 				t.Fatal(err)
 			}
-			s, err := a.open(source, rect{}, true)
+			s, err := a.open(rect{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.run(500); err != nil { // settle
+			if err := s.run(500); err != nil { // settle
 				t.Fatal(err)
 			}
 			scale := float64(s.pipeline.params.target[0]) / sceneWidth
 			original, w := watch(source, 1), watch(s.overlay.window, scale)
-			if _, err := s.run(seconds * 1000); err != nil {
+			if err := s.run(seconds * 1000); err != nil {
 				t.Fatal(err)
 			}
 			original.stop()
@@ -349,7 +350,7 @@ func TestLive(t *testing.T) {
 			if delays := w.delays(original); len(delays) > 0 {
 				t.Logf("later than the original %s", spread(delays))
 			}
-			if err := report(log); err != nil {
+			if err := printReport(log, os.Stdout); err != nil {
 				t.Error(err)
 			}
 			if messages := a.gpu.messages(); len(messages) > 0 {

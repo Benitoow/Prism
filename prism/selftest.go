@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"unsafe"
 )
@@ -25,54 +26,62 @@ func newFixture(width, height int32) hwnd {
 	return window
 }
 
-// selfTest checks capture, scaling, motion and presentation on this computer.
-func (a *app) selfTest() error {
+// inspection is one step of the self-test.
+type inspection struct {
+	name string
+	run  func() (string, error)
+}
+
+// inspected is its result for the program in control.
+type inspected struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Note   string `json:"note"`
+}
+
+// selfTest checks capture, scaling, motion and presentation on this computer,
+// and AMD's features when wanted.
+func (a *app) selfTest(withAMD bool) error {
 	g, err := a.device()
 	if err != nil {
 		return err
 	}
-	fmt.Println(g.name, " ", g.driver)
-	steps := []struct {
-		name string
-		run  func() (string, error)
-	}{
+	a.print("%s   %s\n", g.name, g.driver)
+	steps := []inspection{
 		{"window to screen", a.testProjection},
 		{"borders and sharpness", func() (string, error) { return testScaling(g) }},
-		{"frame generation", func() (string, error) { return testGeneration(g, a.api, generatePrism, mostImages) }},
+		{"frame generation", func() (string, error) { return testGeneration(g, a.api, framesPrism, mostImages) }},
 	}
-	if a.upscale > 0 || a.generate == generateAMD {
-		if a.api == nil {
+	if withAMD {
+		if a.missing != nil {
 			return a.missing
 		}
-		steps = append(steps, struct {
-			name string
-			run  func() (string, error)
-		}{"motion for AMD", func() (string, error) { return testVectors(g, a.api) }})
-		for i, version := range a.api.upscalers {
-			steps = append(steps, struct {
-				name string
-				run  func() (string, error)
-			}{"FSR " + version.name, func() (string, error) { return testUpscaler(g, a.api, i+1) }})
+		upscalings := a.upscalings()[1:]
+		if len(upscalings) > 0 {
+			steps = append(steps, inspection{"motion for AMD", func() (string, error) { return testVectors(g, a.api, upscalings[0].Name) }})
 		}
-		if len(a.api.generators) > 0 {
-			steps = append(steps, struct {
-				name string
-				run  func() (string, error)
-			}{"AMD FG " + a.api.generators[0].name, func() (string, error) { return testGeneration(g, a.api, generateAMD, 2) }})
+		for _, c := range upscalings {
+			steps = append(steps, inspection{c.Label, func() (string, error) { return testUpscaler(g, a.api, c.Name) }})
+		}
+		if c := find(a.generators(), framesAMD); c != nil {
+			steps = append(steps, inspection{c.Label + " frames", func() (string, error) { return testGeneration(g, a.api, framesAMD, 2) }})
 		}
 	}
 	failed := 0
 	for _, step := range steps {
+		if a.inbox.interrupted() {
+			return errors.New("The checks were interrupted.")
+		}
 		note, err := step.run()
 		if messages := g.messages(); err == nil && len(messages) > 0 {
 			err = errors.New(messages[0])
 		}
+		result := "passed"
 		if err != nil {
 			failed++
-			fmt.Printf("FAILED  %-22s %v\n", step.name, err)
-			continue
+			result, note = "FAILED", err.Error()
 		}
-		fmt.Printf("passed  %-22s %s\n", step.name, note)
+		a.say("check", inspected{step.name, err == nil, note}, fmt.Sprintf("%s  %-22s %s", result, step.name, note))
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d checks failed", failed)
@@ -85,12 +94,15 @@ func (a *app) selfTest() error {
 func (a *app) testProjection() (note string, err error) {
 	source := newFixture(160, 96)
 	defer source.destroy()
-	s, err := a.open(source, rect{0, 0, 320, 192}, true)
+	apart := &app{settings: standard, gpu: a.gpu, outlet: newOutlet(io.Discard)}
+	defer apart.outlet.close()
+	apart.study(source)
+	s, err := apart.open(rect{0, 0, 320, 192})
 	if err != nil {
 		return "", err
 	}
 	defer s.close()
-	if _, err = s.run(400); err != nil {
+	if err = s.run(400); err != nil {
 		return "", err
 	}
 	if s.count == 0 {
@@ -271,9 +283,9 @@ func half(b []byte) float64 {
 }
 
 // testVectors checks direction, precision and resets of the motion AMD gets.
-func testVectors(g *gpu, api *amd) (note string, err error) {
+func testVectors(g *gpu, api *amd, upscaling string) (note string, err error) {
 	const w, h, shift = 320, 192, 4
-	r, err := newRig(g, api, fit(w, h, w, h), [2]uint32{w, h}, features{upscale: 1})
+	r, err := newRig(g, api, fit(w, h, w, h), [2]uint32{w, h}, features{upscaling: upscaling})
 	if err != nil {
 		return "", err
 	}
@@ -310,9 +322,9 @@ func testVectors(g *gpu, api *amd) (note string, err error) {
 }
 
 // testUpscaler checks that a version of FSR reproduces a resting image.
-func testUpscaler(g *gpu, api *amd, version int) (note string, err error) {
+func testUpscaler(g *gpu, api *amd, upscaling string) (note string, err error) {
 	const w, h, W, H = 640, 400, 960, 600
-	r, err := newRig(g, api, fit(w, h, W, H), [2]uint32{W, H}, features{upscale: version})
+	r, err := newRig(g, api, fit(w, h, W, H), [2]uint32{W, H}, features{upscaling: upscaling})
 	if err != nil {
 		return "", err
 	}
@@ -345,10 +357,10 @@ func enlarged(pixels []byte, w, h, W, H int) []byte {
 
 // testGeneration checks created images against the real ones in between and
 // names the worst of each shot.
-func testGeneration(g *gpu, api *amd, kind, images int) (note string, err error) {
+func testGeneration(g *gpu, api *amd, frames string, images int) (note string, err error) {
 	const w, h = 960, 600
 	for _, s := range shots {
-		rated, err := quality(g, api, s, w, h, kind, images)
+		rated, err := quality(g, api, s, w, h, frames, images)
 		if err != nil {
 			return "", err
 		}

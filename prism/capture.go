@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -12,7 +13,7 @@ import (
 
 var (
 	combase             = system("combase.dll")
-	roInitialize        = combase.NewProc("RoInitialize")
+	keepRuntime         = combase.NewProc("CoIncrementMTAUsage")
 	roActivationFactory = combase.NewProc("RoGetActivationFactory")
 	createString        = combase.NewProc("WindowsCreateString")
 	deleteString        = combase.NewProc("WindowsDeleteString")
@@ -61,6 +62,7 @@ type arrival struct {
 	vtbl  *[4]uintptr
 	ready syscall.Handle
 	at    atomic.Int64 // QPC time of the newest image
+	used  bool
 }
 
 var (
@@ -82,10 +84,36 @@ var (
 			return 0
 		}),
 	}
-	arrivals []*arrival // Windows may still call a handler after its session ends
+	// Windows may still call a handler after its session ends, so none is freed.
+	// The next session uses it again.
+	arrivals []*arrival
+
+	// Windows loses a handle whenever the last capture item goes, so the newest
+	// one always stays.
+	newestItem *object
 )
 
+func listen() *arrival {
+	for _, a := range arrivals {
+		if !a.used {
+			a.used = true
+			return a
+		}
+	}
+	a := &arrival{vtbl: &arrivalMethods, ready: newEvent(false), used: true}
+	arrivals = append(arrivals, a)
+	return a
+}
+
+// joinRuntime makes every thread ready for Windows Runtime objects.
+var joinRuntime = sync.OnceFunc(func() {
+	var cookie uintptr
+	r, _, _ := keepRuntime.Call(uintptr(unsafe.Pointer(&cookie)))
+	must("CoIncrementMTAUsage", r)
+})
+
 func runtimeClass(name string, id *guid) *object {
+	joinRuntime()
 	text, err := syscall.UTF16FromString(name)
 	check(err)
 	var handle uintptr
@@ -125,19 +153,22 @@ func newCapture(g *gpu, window hwnd) (c *capture, err error) {
 }
 
 func (c *capture) open(g *gpu, window hwnd) {
-	statics := runtimeClass("Windows.Graphics.Capture.GraphicsCaptureSession", &iidSessionCheck)
-	defer statics.release()
-	var supported byte
-	must("IsSupported", statics.call(sessionStaticSupports, uintptr(unsafe.Pointer(&supported))))
-	if supported == 0 {
-		check(errors.New("Windows Graphics Capture is unavailable"))
+	if newestItem == nil {
+		statics := runtimeClass("Windows.Graphics.Capture.GraphicsCaptureSession", &iidSessionCheck)
+		defer statics.release()
+		var supported byte
+		must("IsSupported", statics.call(sessionStaticSupports, uintptr(unsafe.Pointer(&supported))))
+		if supported == 0 {
+			check(errors.New("Windows Graphics Capture is unavailable"))
+		}
 	}
 	interop := runtimeClass("Windows.Graphics.Capture.GraphicsCaptureItem", &iidItemInterop)
 	defer interop.release()
 	var item *object
 	must("CreateForWindow", interop.call(interopCreateItem, uintptr(window), uintptr(unsafe.Pointer(&iidItem)),
 		uintptr(unsafe.Pointer(&item))))
-	c.own(item)
+	newestItem.release()
+	newestItem = item
 	must("Size", item.call(itemSize, uintptr(unsafe.Pointer(&c.size))))
 
 	dxgi := g.device11.query(&iidDXGIDevice)
@@ -156,8 +187,8 @@ func (c *capture) open(g *gpu, window hwnd) {
 	c.own(c.pool)
 	c.later(func() { closeRuntime(c.pool) })
 
-	c.arrival = &arrival{vtbl: &arrivalMethods, ready: newEvent(false)}
-	arrivals = append(arrivals, c.arrival)
+	c.arrival = listen()
+	c.later(func() { c.arrival.used = false })
 	var token int64
 	must("FrameArrived", c.pool.call(poolAddArrived, uintptr(unsafe.Pointer(c.arrival)), uintptr(unsafe.Pointer(&token))))
 	c.later(func() { c.pool.call(poolRemoveArrived, uintptr(token)) })

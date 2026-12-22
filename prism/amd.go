@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -152,6 +153,22 @@ func loadAMD(directory string, device *object) (*amd, error) {
 type provider struct {
 	id   uint64
 	name string
+}
+
+// generation is what the settings call a version: fsr4 for 4.1.2.
+func (p provider) generation() string {
+	major, _, _ := strings.Cut(p.name, ".")
+	return "fsr" + major
+}
+
+// upscaling finds the newest version of a generation.
+func (a *amd) upscaling(generation string) (provider, bool) {
+	for _, p := range a.upscalers {
+		if p.generation() == generation {
+			return p, true
+		}
+	}
+	return provider{}, false
 }
 
 func (a *amd) providers(device *object, effect uint64) (offered []provider) {

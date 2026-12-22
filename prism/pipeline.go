@@ -54,16 +54,9 @@ type output interface {
 	present(interval uint32)
 }
 
-// Frame generators.
-const (
-	generateOff = iota
-	generatePrism
-	generateAMD
-	generators
-)
-
-// features are the user's choices. Upscale counts AMD's providers from one.
-type features struct{ upscale, generate int }
+// features are what a pipeline does, in the words of the settings. Without
+// any, it scales images and creates none.
+type features struct{ upscaling, frames string }
 
 // pipeline turns captured images into displayed ones at fixed sizes.
 type pipeline struct {
@@ -81,6 +74,7 @@ type pipeline struct {
 	started   bool
 	primed    bool // AMD's generator has seen the previous image
 	notes     []string
+	failed    error
 
 	motion   *motion
 	latest   *track // motion for AMD
@@ -133,22 +127,30 @@ func (p *pipeline) open(api *amd, format uint32, want features) {
 	if api == nil {
 		api = &amd{}
 	}
-	if want.upscale > len(api.upscalers) {
+	version, upscale := api.upscaling(want.upscaling)
+	if !upscale && want.upscaling != "" && want.upscaling != spatial {
 		p.notes = append(p.notes, "AMD upscaling unavailable")
-		want.upscale = 0
 	}
-	if want.generate == generateAMD && len(api.generators) == 0 {
+	if want.frames == framesAMD && len(api.generators) == 0 {
 		p.notes = append(p.notes, "AMD frame generation unavailable")
-		want.generate = generatePrism
+		want.frames = framesPrism
 	}
-	if want == (features{}) {
+	generate := want.frames == framesPrism || want.frames == framesAMD
+	if !upscale && !generate {
 		return
 	}
 	p.motion = newMotion(g, &p.slots)
-	if want.upscale > 0 || want.generate == generateAMD {
-		p.openAMD(api, &want)
+	if upscale || want.frames == framesAMD {
+		p.openAMD()
 	}
-	if want.generate == generatePrism {
+	image := p.slots[0].input
+	if upscale {
+		image = p.openUpscaler(api, version)
+	}
+	if want.frames == framesAMD && !p.openGenerator(api, image) {
+		want.frames = framesPrism
+	}
+	if want.frames == framesPrism {
 		p.between = p.motion.track()
 		images := [2]*texture{p.slots[0].input, p.slots[1].input}
 		if p.upscaler != nil {
@@ -167,9 +169,9 @@ func (p *pipeline) open(api *amd, format uint32, want features) {
 	}
 }
 
-func (p *pipeline) openAMD(api *amd, want *features) {
-	g := p.g
-	size, target := amdPair(p.params.size), amdPair(p.params.target)
+// openAMD prepares the motion and depth that AMD's features read.
+func (p *pipeline) openAMD() {
+	g, size := p.g, p.params.size
 	p.latest = p.motion.track()
 	p.velocity = g.texture(formatRG16F, size[0], size[1], flagUnordered, stateUnordered)
 	p.vectors = g.table([]*texture{p.latest.detail}, []*texture{p.velocity})
@@ -181,33 +183,35 @@ func (p *pipeline) openAMD(api *amd, want *features) {
 	g.transition(stateComputeRead, p.depth)
 	g.submit()
 	g.wait(g.signal())
+}
 
-	image := p.slots[0].input
-	if want.upscale > 0 {
-		u, err := api.upscaler(g.device, api.upscalers[want.upscale-1], size, target)
-		if err != nil {
-			p.notes = append(p.notes, err.Error())
-		} else {
-			p.later(u.close)
-			p.upscaler = u
-			for i := range p.upscaled {
-				p.upscaled[i] = g.texture(formatRGBA8, target[0], target[1], flagUnordered, stateUnordered)
-				p.enlarged[i] = g.view(p.upscaled[i])
-			}
-			image = p.upscaled[0]
-		}
+// openUpscaler returns an image as the next step gets it.
+func (p *pipeline) openUpscaler(api *amd, version provider) *texture {
+	g, target := p.g, p.params.target
+	u, err := api.upscaler(g.device, version, p.params.size, target)
+	if err != nil {
+		p.notes = append(p.notes, err.Error())
+		return p.slots[0].input
 	}
-	if want.generate == generateAMD {
-		generator, err := api.generator(g.device, api.generators[0], size, image)
-		if err != nil {
-			p.notes = append(p.notes, err.Error())
-			want.generate = generatePrism
-			return
-		}
-		p.later(generator.close)
-		p.generator = generator
-		p.generated = g.texture(formatRGBA8, image.width, image.height, flagUnordered, stateUnordered)
+	p.later(u.close)
+	p.upscaler = u
+	for i := range p.upscaled {
+		p.upscaled[i] = g.texture(formatRGBA8, target[0], target[1], flagUnordered, stateUnordered)
+		p.enlarged[i] = g.view(p.upscaled[i])
 	}
+	return p.upscaled[0]
+}
+
+func (p *pipeline) openGenerator(api *amd, image *texture) bool {
+	generator, err := api.generator(p.g.device, api.generators[0], p.params.size, image)
+	if err != nil {
+		p.notes = append(p.notes, err.Error())
+		return false
+	}
+	p.later(generator.close)
+	p.generator = generator
+	p.generated = p.g.texture(formatRGBA8, image.width, image.height, flagUnordered, stateUnordered)
+	return true
 }
 
 // most is how many images a captured one can add to the display, itself
@@ -362,9 +366,10 @@ func (p *pipeline) create(s *slot, image *texture, moment float32) {
 	g.transition(stateRead, p.generated)
 }
 
-// fail drops AMD's features after an error. Spatial scaling takes over.
+// fail drops AMD's features after an error. This image is only scaled, and the
+// owner builds another pipeline.
 func (p *pipeline) fail(err error) {
-	p.notes = append(p.notes, err.Error())
+	p.failed = err
 	p.upscaler, p.generator, p.latest, p.generated = nil, nil, nil, nil
 }
 

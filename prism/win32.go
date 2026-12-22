@@ -17,11 +17,14 @@ var (
 	performanceFrequency = kernel32.NewProc("QueryPerformanceFrequency")
 	getModule            = kernel32.NewProc("GetModuleHandleW")
 	getConsoleWindow     = kernel32.NewProc("GetConsoleWindow")
+	getThreadID          = kernel32.NewProc("GetCurrentThreadId")
 
 	setDpiAwareness     = user32.NewProc("SetProcessDpiAwarenessContext")
 	registerHotKey      = user32.NewProc("RegisterHotKey")
 	peekMessage         = user32.NewProc("PeekMessageW")
 	dispatchMessage     = user32.NewProc("DispatchMessageW")
+	postMessage         = user32.NewProc("PostMessageW")
+	postThreadMessage   = user32.NewProc("PostThreadMessageW")
 	waitMessages        = user32.NewProc("MsgWaitForMultipleObjectsEx")
 	registerClass       = user32.NewProc("RegisterClassW")
 	createWindow        = user32.NewProc("CreateWindowExW")
@@ -111,6 +114,11 @@ func (h hwnd) clientOrigin() (x, y int32) {
 func (h hwnd) process() (id uint32) {
 	getWindowThread.Call(uintptr(h), uintptr(unsafe.Pointer(&id)))
 	return id
+}
+
+func currentThreadID() uint32 {
+	r, _, _ := getThreadID.Call()
+	return uint32(r)
 }
 
 func foreground() hwnd {

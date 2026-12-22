@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"unsafe"
 )
@@ -15,13 +14,6 @@ var (
 	threadPriority = kernel32.NewProc("SetThreadPriority")
 )
 
-// settings are what the hotkeys change.
-type settings struct {
-	upscale  int // 0 is spatial, then AMD's versions
-	generate int
-	strength int // sharpness in quarters
-}
-
 // app owns what survives between two projections.
 type app struct {
 	settings
@@ -30,6 +22,24 @@ type app struct {
 	api      *amd
 	missing  error // why AMD's features are unavailable
 	recorder recorder
+
+	chosen   hwnd // the window to project, once there is one
+	behind   bool // diagnostics keep the overlay behind other windows
+	focus    func() hwnd
+	announce bool // a projection still has to show what it does
+	failed   int64
+	quitting bool
+
+	inbox     inbox
+	outlet    *outlet // to a program in control
+	condition condition
+	done      chan struct{} // closed when Prism has cleaned up
+}
+
+// newApp prepares this thread to take orders.
+func newApp() *app {
+	pressed() // from now on, Windows keeps messages for it
+	return &app{settings: standard, inbox: inbox{thread: currentThreadID()}, done: make(chan struct{})}
 }
 
 // device opens the graphics card on first use and after a failure.
@@ -44,6 +54,7 @@ func (a *app) device() (*gpu, error) {
 	}
 	a.gpu = g
 	a.api, a.missing = loadAMD(a.runtime, g.device)
+	a.settings = a.fitting(a.settings)
 	return g, nil
 }
 
@@ -55,89 +66,50 @@ func (a *app) release() {
 	}
 }
 
-type command int
-
-const (
-	commandToggle command = iota + 1
-	commandQuit
-	commandUpscale
-	commandSharpen
-	commandRecord
-	commandGenerate
-)
-
-// pressed handles waiting window messages and returns the hotkeys among them.
-func pressed() (keys []command) {
-	var m message
-	for nextMessage(&m) {
-		if m.id == wmHotkey {
-			keys = append(keys, command(m.wparam))
-			continue
-		}
-		dispatch(&m)
-	}
-	return keys
-}
-
-// change applies a hotkey. It reports whether the pipeline has to be rebuilt.
-func (a *app) change(c command, window hwnd) bool {
-	switch c {
-	case commandUpscale:
-		if a.api == nil || len(a.api.upscalers) == 0 {
-			fmt.Println("Spatial only:", a.missing)
-			return false
-		}
-		a.upscale = (a.upscale + 1) % (len(a.api.upscalers) + 1)
-	case commandGenerate:
-		a.generate = (a.generate + 1) % generators
-		if a.generate == generateAMD && (a.api == nil || len(a.api.generators) == 0) {
-			a.generate = generateOff
-		}
-	case commandSharpen:
-		a.strength = (a.strength + 1) % 4
-		return false
-	case commandRecord:
-		a.record(window)
-		return false
-	}
-	return true
-}
-
-func (a *app) record(window hwnd) {
+// record starts or stops a recording of a window, by default the projected or
+// the focused one.
+func (a *app) record(window hwnd) error {
 	state := "Recording stopped"
 	if a.recorder.active() {
+		path := a.recorder.path
 		a.recorder.stop()
-	} else if window != console() {
-		path := automaticRecording()
-		state = "Recording"
-		if err := a.recorder.start(window, path, a.gpu); err != nil {
-			state = "Recording unavailable"
-			fmt.Println(err)
-		} else {
-			fmt.Println("Recording to", path)
+		a.say("recording", recording{false, path}, state)
+	} else {
+		if window == 0 {
+			window = a.chosen
 		}
+		if window == 0 {
+			window = a.focused()
+		}
+		if a.own(window) {
+			return errors.New("Focus a game window first.")
+		}
+		if err := a.startRecording(window, automaticRecording()); err != nil {
+			return err
+		}
+		state = "Recording"
 	}
-	fmt.Println(state)
-	status.show(window, monitorOf(window).bounds, "Prism    /    "+state, "Ctrl + Alt + F8 to toggle")
+	if window := a.focused(); !a.behind {
+		status.show(window, monitorOf(window).bounds, "Prism    /    "+state, "Ctrl + Alt + F8 to toggle")
+	}
+	return nil
 }
 
-// describe names the settings before a projection starts.
-func (a *app) describe() string {
-	upscaling := "Spatial"
-	if a.upscale > 0 && a.api != nil {
-		upscaling = "FSR " + a.api.upscalers[a.upscale-1].name
-	}
-	return fmt.Sprintf("%s | frame generation %s | sharpness %d%%",
-		upscaling, [...]string{"off", "Prism", "AMD"}[a.generate], a.strength*25)
+type recording struct {
+	Active bool   `json:"active"`
+	File   string `json:"file"`
 }
 
-type outcome int
-
-const (
-	stopped outcome = iota
-	restart         // the window changed size or moved to another monitor
-	quit
-)
+func (a *app) startRecording(window hwnd, path string) error {
+	if err := a.recorder.start(window, path, a.gpu); err != nil {
+		return fmt.Errorf("recording unavailable: %w", err)
+	}
+	a.say("recording", recording{true, path}, "Recording to "+path)
+	if a.recorder.trace == nil {
+		a.note("Game frame times unavailable. Add this account to Performance Log Users.")
+	}
+	return nil
+}
 
 // session projects one window until something about it changes.
 type session struct {
@@ -146,27 +118,27 @@ type session struct {
 	client   rect
 	crop     box // the client area inside the captured image
 	monitor  monitor
+	refresh  uint32
 	capture  *capture
 	overlay  *overlay
 	pipeline *pipeline
 	pace     pace
-	behind   bool  // diagnostics keep the overlay behind other windows
+	meter    meter
+	hidden   bool  // no image arrived for a while
 	last     int64 // time of the previous captured image
 	count    int
 	created  int
-	announce bool
 }
 
-// open prepares a projection onto bounds, or onto the whole monitor.
-func (a *app) open(source hwnd, bounds rect, behind bool) (s *session, err error) {
-	if !source.exists() || source.minimized() || source == console() {
-		return nil, errors.New("Focus a game window first.")
-	}
+// open prepares a projection of the chosen window onto bounds, or onto its
+// whole monitor.
+func (a *app) open(bounds rect) (s *session, err error) {
 	g, err := a.device()
 	if err != nil {
 		return nil, err
 	}
-	s = &session{app: a, source: source, client: source.client(), monitor: monitorOf(source), behind: behind, announce: true}
+	source := a.chosen
+	s = &session{app: a, source: source, client: source.client(), monitor: monitorOf(source), hidden: true}
 	if bounds.width() == 0 {
 		bounds = s.monitor.bounds
 	}
@@ -185,11 +157,12 @@ func (a *app) open(source hwnd, bounds rect, behind bool) (s *session, err error
 		return s, errors.New("This window size is unsupported.")
 	}
 	s.crop = box{uint32(x), uint32(y), 0, uint32(x + w), uint32(y + h), 1}
-	if s.overlay, err = newOverlay(g, bounds, !behind, mostImages); err != nil {
+	if s.overlay, err = newOverlay(g, bounds, !a.behind, mostImages); err != nil {
 		return s, err
 	}
 	mode, _ := s.monitor.modes()
-	s.pace.refresh = 1000 / float64(max(mode.refresh, 30))
+	s.refresh = max(mode.refresh, 30)
+	s.pace.refresh = 1000 / float64(s.refresh)
 	return s, s.build()
 }
 
@@ -202,12 +175,18 @@ func (s *session) build() (err error) {
 	}
 	size := fit(uint32(s.client.width()), uint32(s.client.height()),
 		uint32(s.overlay.bounds.width()), uint32(s.overlay.bounds.height()))
-	s.pipeline, err = newPipeline(s.gpu, s.api, size, formatBGRA8, features{s.upscale, s.generate})
-	if err == nil {
-		s.report()
+	s.pipeline, err = newPipeline(s.gpu, s.api, size, formatBGRA8, features{s.Upscaling, s.Frames})
+	if err != nil {
+		return err
 	}
-	s.last, s.announce = 0, true
-	return err
+	s.last = 0
+	for _, note := range s.pipeline.notes {
+		s.note(note)
+	}
+	s.pipeline.notes = nil
+	s.log()
+	s.report()
+	return nil
 }
 
 func (s *session) close() {
@@ -221,26 +200,38 @@ func (s *session) close() {
 	if s.capture != nil {
 		s.capture.close()
 	}
+	// Direct3D 11 frees its textures only once it has something else to do.
+	s.gpu.context11.call(d3d11Flush)
 	s.recorder.line(`{"k":"off","t":%.3f}`, s.recorder.at(ticks()))
 }
 
-// report prints problems and tells a running recording about the pipeline.
-func (s *session) report() {
+// log tells a running recording what the pipeline does.
+func (s *session) log() {
 	p := s.pipeline
-	for _, note := range p.notes {
-		fmt.Println(note)
-	}
-	p.notes = nil
 	s.recorder.line(`{"k":"on","t":%.3f,"mode":%q,"frames":%q,"w":%d,"h":%d,"ow":%d,"oh":%d,"sharp":%d}`,
 		s.recorder.at(ticks()), p.upscaling(), p.generation(), p.params.size[0], p.params.size[1],
-		p.params.target[0], p.params.target[1], s.strength*25)
+		p.params.target[0], p.params.target[1], s.Sharpness)
 }
 
-// greet shows the active processing. Exclusive fullscreen lowers the display's
-// own resolution, so nothing is left to enlarge.
+// report tells people and programs what the pipeline does.
+func (s *session) report() {
+	p := s.pipeline
+	details := fmt.Sprintf("%d x %d", p.params.size[0], p.params.size[1])
+	if p.params.size == p.params.target {
+		details += ", native size"
+	} else {
+		details += fmt.Sprintf(" to %d x %d", p.params.target[0], p.params.target[1])
+	}
+	s.tell(condition{State: "projecting", Window: s.source, Size: p.params.size, Target: p.params.target,
+		Refresh: s.refresh, Upscaling: p.upscaling(), Frames: p.generation(), Sharpness: s.Sharpness},
+		fmt.Sprintf("%s | frame generation %s | sharpness %d%% | %s", p.upscaling(), p.generation(), s.Sharpness, details))
+}
+
+// greet shows the active processing above the game. Exclusive fullscreen
+// lowers the display's own resolution, so nothing is left to enlarge.
 func (s *session) greet() {
 	p := s.pipeline
-	title := fmt.Sprintf("Prism    /    %s    /    %d %%", p.upscaling(), s.strength*25)
+	title := fmt.Sprintf("Prism    /    %s    /    %d %%", p.upscaling(), s.Sharpness)
 	details := fmt.Sprintf("%d × %d", p.params.size[0], p.params.size[1])
 	if p.params.size == p.params.target {
 		details += "    ·    Native size"
@@ -253,50 +244,66 @@ func (s *session) greet() {
 	mode, saved := s.monitor.modes()
 	if saved.width > mode.width && p.params.size == p.params.target {
 		details = fmt.Sprintf("Fullscreen lowered the display to %d × %d. Use Windowed.", mode.width, mode.height)
-		fmt.Printf("The game changed the display from %d x %d to %d x %d. Choose Windowed in its settings.\n",
-			saved.width, saved.height, mode.width, mode.height)
+		s.note(fmt.Sprintf("The game changed the display from %d x %d to %d x %d. Choose Windowed in its settings.",
+			saved.width, saved.height, mode.width, mode.height))
 	}
-	fmt.Println(strings.Join(strings.Fields(title+"   "+details), " "))
 	status.show(s.source, s.monitor.bounds, title, details)
 }
 
-// run projects until the user or the window ends it. A positive limit in
-// milliseconds serves diagnostics.
-func (s *session) run(limit float64) (outcome, error) {
+// run projects until an order, the focus or a change of the window ends it.
+// The chosen window tells what comes next. A positive limit in milliseconds
+// serves diagnostics.
+func (s *session) run(limit float64) error {
 	thread, _, _ := currentThread.Call()
 	threadPriority.Call(thread, 2)
 	beginPeriod.Call(1)
 	defer endPeriod.Call(1)
 	defer threadPriority.Call(thread, 0)
 	begin, seen := ticks(), ticks()
+	s.meter.begin = begin
 	for s.source.exists() {
 		waitInput(50, s.capture.arrival.ready)
-		for _, c := range pressed() {
-			switch c {
-			case commandQuit:
-				return quit, nil
-			case commandToggle:
-				return stopped, nil
+		rebuild := false
+		for _, o := range s.pending() {
+			rebuild = s.obey(o) || rebuild
+		}
+		if s.chosen != s.source || !s.reachable() {
+			return nil
+		}
+		if rebuild {
+			if err := s.build(); err != nil {
+				return err
 			}
-			if s.change(c, s.source) {
-				if err := s.build(); err != nil {
-					return stopped, err
-				}
-			}
-			s.announce = c != commandRecord
+		}
+		if s.announce && !s.hidden {
 			s.report()
+			if !s.behind {
+				s.greet()
+			}
+			s.announce = false
 		}
-		if s.source.minimized() || (!s.behind && foreground() != s.source) {
-			return stopped, nil
+		now := ticks()
+		if limit > 0 && milliseconds(now-begin) > limit {
+			return nil
 		}
-		if limit > 0 && milliseconds(ticks()-begin) > limit {
-			return stopped, nil
+		if monitorOf(s.source) != s.monitor || s.source.client() != s.client {
+			s.announce = true
+			return nil
 		}
-		if monitorOf(s.source).handle != s.monitor.handle || s.source.client() != s.client {
-			return restart, nil
+		if s.outlet != nil && milliseconds(now-s.meter.begin) >= 1000 {
+			mode, _ := s.monitor.modes()
+			if max(mode.refresh, 30) != s.refresh {
+				return nil // on battery, laptops may lower the refresh rate
+			}
+			s.say("stats", s.meter.read(now, s.refresh), "")
 		}
-		if milliseconds(ticks()-seen) > 5000 {
-			return stopped, errors.New("The window stopped sending images.")
+		// A game that loads for long stops drawing. Show its real window then.
+		if milliseconds(now-seen) > 5000 && !s.hidden {
+			if s.gpu.lost() {
+				return errors.New("The graphics driver restarted.")
+			}
+			s.overlay.hide()
+			s.hidden = true
 		}
 		// Waiting images only add delay. Take the newest one when they are gone.
 		allowed := s.pace.reserve()
@@ -317,15 +324,15 @@ func (s *session) run(limit float64) (outcome, error) {
 		seen = ticks()
 		if f.size != s.capture.size {
 			f.release()
-			return restart, nil
+			return nil
 		}
 		err := s.step(f)
 		f.release()
 		if err != nil {
-			return stopped, err
+			return err
 		}
 	}
-	return stopped, nil
+	return nil
 }
 
 // step processes and presents one captured image.
@@ -339,7 +346,7 @@ func (s *session) step(f *frame) (err error) {
 	s.last = f.time
 	p, count, waiting := s.pipeline, s.count, s.overlay.backlog()
 	s.count++
-	s.pace.limit = p.most(mostImages)
+	s.pace.limit = p.most(s.Images)
 	s.pace.update(elapsed/float64(1+f.skipped), reset)
 	plan := s.pace.plan(elapsed, waiting)
 	var spent timings
@@ -348,7 +355,7 @@ func (s *session) step(f *frame) (err error) {
 		slot, previous := p.advance()
 		spent = previous
 		p.take(slot, f.image(), s.crop)
-		created, err = p.process(slot, request{elapsed: float32(max(1, elapsed)), sharpness: float32(s.strength) * .25,
+		created, err = p.process(slot, request{elapsed: float32(max(1, elapsed)), sharpness: float32(s.Sharpness) / 100,
 			reset: reset, generate: s.pace.room, plan: plan}, s.overlay)
 		check(err)
 	})
@@ -356,20 +363,27 @@ func (s *session) step(f *frame) (err error) {
 		return err
 	}
 	s.created += created
-	if len(p.notes) > 0 {
-		s.report()
-		s.announce = true
-	}
-	if count == 0 {
+	if s.hidden {
 		s.overlay.show(s.behind)
+		s.hidden = false
+	}
+	if s.outlet != nil {
+		s.meter.add(f, created, spent, s.overlay, s.pace.refresh)
 	}
 	if s.recorder.active() {
 		s.row(f, count, created, plan, waiting, arrived, acquired, spent)
 	}
-	if s.announce && !s.behind {
-		s.greet()
+	if p.failed != nil {
+		// Something in AMD's part broke. Prism's own replaces it until the user
+		// chooses again, so the saved settings stay.
+		s.note(p.failed.Error())
+		s.Upscaling = spatial
+		if s.Frames == framesAMD {
+			s.Frames = framesPrism
+		}
+		s.changed(order{local: true})
+		return s.build()
 	}
-	s.announce = false
 	return nil
 }
 
@@ -390,28 +404,27 @@ func (s *session) row(f *frame, count, created int, plan plan, waiting int, arri
 		created, plan.refreshes, waiting, s.overlay.last(), on.present, when, on.behind)
 }
 
-// project enlarges a window until the user stops it, leaves it or quits.
-func (a *app) project(source hwnd) (end bool) {
-	for {
-		s, err := a.open(source, rect{}, false)
-		if err != nil {
-			fmt.Println(err)
-			return false
+// project enlarges the chosen window until something about it changes.
+func (a *app) project() {
+	s, err := a.open(rect{})
+	if err != nil {
+		a.chosen = 0
+	} else {
+		if err = s.run(0); err != nil {
+			// Start over with a fresh device, but give up when that does not last.
+			if a.failed != 0 && milliseconds(ticks()-a.failed) < 10000 {
+				a.chosen = 0
+			}
+			a.failed = ticks()
 		}
-		result, err := s.run(0)
 		s.close()
-		if err != nil {
-			fmt.Println(err)
-			a.release() // start over with a fresh device
-			return false
-		}
-		if result != restart {
-			return result == quit
-		}
-		time.Sleep(200 * time.Millisecond)
-		if !source.exists() || foreground() != source {
-			return false
-		}
+	}
+	if err != nil {
+		a.note(err.Error())
+		a.release()
+	}
+	if a.chosen.exists() && a.reachable() {
+		time.Sleep(200 * time.Millisecond) // a resize goes on for a while
 	}
 }
 

@@ -227,24 +227,24 @@ type likeness struct {
 }
 
 // quality creates images between two frames of a shot and rates each of them.
-func quality(g *gpu, api *amd, s shot, width, height int, kind, images int) (rated []likeness, err error) {
+func quality(g *gpu, api *amd, s shot, width, height int, frames string, images int) (rated []likeness, err error) {
 	size := [2]uint32{uint32(width), uint32(height)}
-	r, err := newRig(g, api, fit(size[0], size[1], size[0], size[1]), size, features{generate: kind})
+	r, err := newRig(g, api, fit(size[0], size[1], size[0], size[1]), size, features{frames: frames})
 	if err != nil {
 		return nil, err
 	}
 	defer r.close()
 	err = attempt(func() {
-		const frames = 5
+		const count = 5
 		spread := plan{images, images}
 		var before, after []byte
-		for i := range frames {
+		for i := range count {
 			before, after = after, s.draw(width, height, float64(i))
 			r.feed(after, 0, false, spread)
 		}
 		for i := range images - 1 {
 			moment := float64(spread.moment(i))
-			truth := s.draw(width, height, frames-2+moment)
+			truth := s.draw(width, height, count-2+moment)
 			mixed := make([]byte, len(truth))
 			for i := range mixed {
 				from := i - i%4 + [4]int{2, 1, 0, 3}[i%4] // BGRA to RGBA
@@ -314,6 +314,21 @@ func measure(g *gpu, api *amd, size params, canvas [2]uint32, want features, ima
 // budget is the share of a 60 fps frame Prism may take from the game.
 const budget = .2 * 1000 / 60
 
+// result is one measurement for the program in control, in milliseconds of GPU
+// time per captured image.
+type result struct {
+	Size      [2]uint32 `json:"size"`
+	Target    [2]uint32 `json:"target"`
+	Upscaling string    `json:"upscaling"`
+	Frames    string    `json:"frames"`
+	Motion    float64   `json:"motion"`
+	Upscale   float64   `json:"upscale"`
+	Create    float64   `json:"create"`
+	Scale     float64   `json:"scale"`
+	Total     float64   `json:"total"`
+	Fits      bool      `json:"fits"` // within the budget
+}
+
 // bench measures every feature on this graphics card and names the best that
 // fit. The results feed docs/AMD.md.
 func (a *app) bench() error {
@@ -321,20 +336,16 @@ func (a *app) bench() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(g.name, " ", g.driver)
-	if a.api == nil {
-		fmt.Println(a.missing)
+	a.print("%s   %s\n", g.name, g.driver)
+	if a.missing != nil {
+		a.print("%v\n", a.missing)
 	}
-	api := a.api
-	if api == nil {
-		api = &amd{}
+	wants := []features{{}, {frames: framesPrism}}
+	for _, c := range a.upscalings()[1:] {
+		wants = append(wants, features{upscaling: c.Name})
 	}
-	wants := []features{{}, {generate: generatePrism}}
-	for i := range api.upscalers {
-		wants = append(wants, features{upscale: i + 1})
-	}
-	if len(api.generators) > 0 {
-		wants = append(wants, features{generate: generateAMD})
+	if find(a.generators(), framesAMD) != nil {
+		wants = append(wants, features{frames: framesAMD})
 	}
 	mode, saved := monitorOf(0).modes()
 	native := [4]uint32{max(mode.width, saved.width) * 2 / 3, max(mode.height, saved.height) * 2 / 3,
@@ -345,8 +356,8 @@ func (a *app) bench() error {
 	}
 	for _, size := range sizes {
 		err := attempt(func() {
-			fmt.Printf("\n%d x %d to %d x %d, milliseconds of GPU time per captured image\n", size[0], size[1], size[2], size[3])
-			fmt.Printf("  %-12s %-10s %7s %8s %8s %7s %7s\n", "Upscaling", "Frames", "Motion", "Upscale", "Create", "Scale", "Total")
+			a.print("\n%d x %d to %d x %d, milliseconds of GPU time per captured image\n", size[0], size[1], size[2], size[3])
+			a.print("  %-12s %-10s %7s %8s %8s %7s %7s\n", "Upscaling", "Frames", "Motion", "Upscale", "Create", "Scale", "Total")
 			var local scope
 			defer local.close()
 			defer g.idle()
@@ -361,21 +372,27 @@ func (a *app) bench() error {
 			}()
 			best := "Spatial"
 			for _, want := range wants {
+				if a.inbox.interrupted() {
+					return
+				}
 				c, err := measure(g, a.api, fit(size[0], size[1], size[2], size[3]), [2]uint32{size[2], size[3]}, want, images[:], 100)
 				if err != nil {
-					fmt.Println(" ", err)
+					a.note(err.Error())
 					continue
 				}
-				fmt.Printf("  %-12s %-10s %7.2f %8.2f %8.2f %7.2f %7.2f\n", c.upscaling, c.generation, c.spans[spanMotion],
-					c.spans[spanUpscale], c.spans[spanGenerate], c.spans[spanEnlarge], c.spans.total())
-				if want.upscale > 0 && best == "Spatial" && c.spans.total() < budget {
+				total := c.spans.total()
+				r := result{[2]uint32{size[0], size[1]}, [2]uint32{size[2], size[3]}, c.upscaling, c.generation, c.spans[spanMotion],
+					c.spans[spanUpscale], c.spans[spanGenerate], c.spans[spanEnlarge], total, total < budget}
+				a.say("bench", r, fmt.Sprintf("  %-12s %-10s %7.2f %8.2f %8.2f %7.2f %7.2f",
+					r.Upscaling, r.Frames, r.Motion, r.Upscale, r.Create, r.Scale, r.Total))
+				if want.upscaling != "" && best == "Spatial" && r.Fits {
 					best = c.upscaling
 				}
 			}
-			fmt.Printf("  Best upscaling within %.1f ms: %s\n", budget, best)
+			a.print("  Best upscaling within %.1f ms: %s\n", budget, best)
 		})
 		if err != nil {
-			fmt.Println(err)
+			a.note(err.Error())
 		}
 	}
 	return nil
