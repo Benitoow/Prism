@@ -97,4 +97,8 @@ The [offline GTA V Legacy proxy](LEGACY.md) is a separate research prototype. **
 
 <p align="center"><img src="media/prism.gif" width="440" alt=""></p>
 
-[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.txt) · Independent project, unaffiliated with AMD, Rockstar or Cfx.re.
+## License
+
+**Free for noncommercial use.** The source code is public under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, change and share Prism, but not to make money. Copies up to version 0.2 were published under the MIT license and keep it.
+
+[Third-party notices](THIRD_PARTY.txt) · Independent project, unaffiliated with AMD, Rockstar or Cfx.re.
