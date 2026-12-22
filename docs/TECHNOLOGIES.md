@@ -100,7 +100,7 @@ GPU time per captured image with one created image, scaling of both included:
 | 1920 × 1200 | 2880 × 1800 | 2.07 ms | 7.40 ms |
 | 2560 × 1440 | 3840 × 2160 | 3.28 ms | 11.38 ms |
 
-Limits: thin objects at high speed and images that change completely can show errors. Small text can lose parts for a moment when fast scenery passes behind it. In the racing scene of the [video](../media/prism.mp4), solid letters lost 0.8% of their area on average and 3.1% at worst. See-through letters lost 2.2% and 11.4%. Created images make motion smoother, but the game reacts at its own rate.
+Limits: thin objects at high speed and images that change completely can show errors. Small text can lose parts for a moment when fast scenery passes behind it. In the racing scene of the [video](../README.md), solid letters lost 0.8% of their area on average and 3.1% at worst. See-through letters lost 2.2% and 11.4%. Created images make motion smoother, but the game reacts at its own rate.
 
 Code: `blend` in [prism.hlsl](../prism/prism.hlsl), [pipeline.go](../prism/pipeline.go)
 

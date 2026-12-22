@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="media/prism.mp4">
+  <a href="#prism">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="media/cover.jpg">
       <source type="image/avif" srcset="media/prism.avif">
@@ -14,9 +14,9 @@
 
 **Universal upscaling and frame generation for games on Windows.** Prism takes any game that runs in a window, fills your display with it and adds up to three images between two real ones. It works on the finished picture, like a camera. The game needs no support, no plugin and no changed files.
 
-[Quick start](#quick-start) · [AMD FSR](#add-amd-fsr) · [Performance report](#see-what-limits-your-game) · [Where it stands](#where-it-stands) · [Video with sound](media/prism.mp4)
+[Quick start](#quick-start) · [AMD FSR](#add-amd-fsr) · [Performance report](#see-what-limits-your-game) · [Where it stands](#where-it-stands) · [Download the video with sound](media/prism.mp4?raw=true)
 
-| | |
+| What it does | What to expect |
 |---|---|
 | **Fills the display** | Scaling and sharpening take 0.1 to 0.5 ms per image on an integrated Radeon 890M |
 | **Adds images** | A game at 30 to 100 fps shows about 118 images per second on a 120 Hz display, without any AMD file |
