@@ -23,12 +23,13 @@ type app struct {
 	missing  error // why AMD's features are unavailable
 	recorder recorder
 
-	chosen   hwnd // the window to project, once there is one
-	behind   bool // diagnostics keep the overlay behind other windows
-	focus    func() hwnd
-	announce bool // a projection still has to show what it does
-	failed   int64
-	quitting bool
+	native, adaptive bool
+	chosen           hwnd // the window to project, once there is one
+	behind           bool // diagnostics keep the overlay behind other windows
+	focus            func() hwnd
+	announce         bool // a projection still has to show what it does
+	failed           int64
+	quitting         bool
 
 	inbox     inbox
 	outlet    *outlet // to a program in control
@@ -123,6 +124,8 @@ type session struct {
 	overlay  *overlay
 	pipeline *pipeline
 	pace     pace
+	budget   frameBudget
+	native   bool
 	meter    meter
 	hidden   bool  // no image arrived for a while
 	last     int64 // time of the previous captured image
@@ -139,7 +142,13 @@ func (a *app) open(bounds rect) (s *session, err error) {
 	}
 	source := a.chosen
 	s = &session{app: a, source: source, client: source.client(), monitor: monitorOf(source), hidden: true}
-	if bounds.width() == 0 {
+	if a.native && !a.behind {
+		s.native = true
+		bounds = source.screenClient()
+		if bounds.width() <= 0 || bounds.height() <= 0 {
+			return nil, errors.New("Window has no visible client area.")
+		}
+	} else if bounds.width() == 0 {
 		bounds = s.monitor.bounds
 	}
 	defer func() {
@@ -265,9 +274,13 @@ func (s *session) run(limit float64) error {
 		waitInput(50, s.capture.arrival.ready)
 		rebuild := false
 		for _, o := range s.pending() {
+			wasRecording := s.recorder.active()
 			rebuild = s.obey(o) || rebuild
+			if !wasRecording && s.recorder.active() && s.recorder.target == s.source {
+				s.log()
+			}
 		}
-		if s.chosen != s.source || !s.reachable() {
+		if s.chosen != s.source || !s.reachable() || (!s.behind && s.native != s.app.native) {
 			return nil
 		}
 		if rebuild {
@@ -289,6 +302,11 @@ func (s *session) run(limit float64) error {
 		if monitorOf(s.source) != s.monitor || s.source.client() != s.client {
 			s.announce = true
 			return nil
+		}
+		if s.native {
+			if err := s.align(); err != nil {
+				return err
+			}
 		}
 		if milliseconds(now-s.meter.begin) >= 1000 {
 			mode, _ := s.monitor.modes()
@@ -348,6 +366,9 @@ func (s *session) step(f *frame) (err error) {
 	p, count, waiting := s.pipeline, s.count, s.overlay.backlog()
 	s.count++
 	s.pace.limit = p.most(s.Images)
+	if s.adaptive {
+		s.pace.limit = s.budget.cap(0, s.pace.limit, reset)
+	}
 	s.pace.update(elapsed/float64(1+f.skipped), reset)
 	plan := s.pace.plan(elapsed, waiting)
 	var spent timings
@@ -364,6 +385,9 @@ func (s *session) step(f *frame) (err error) {
 		return err
 	}
 	s.created += created
+	if s.adaptive {
+		s.budget.sample(spent.total(), s.pace.interval, f.skipped > 0)
+	}
 	if s.hidden {
 		s.overlay.show(s.behind)
 		s.hidden = false

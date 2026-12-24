@@ -25,7 +25,7 @@ Another program can drive the Prism engine, for example a settings window. Start
 | `do` | Fields | Effect |
 |---|---|---|
 | `windows` | | Reply with the open windows: `window`, `title`, `program`, `width` and `height`. Sizes are 0 while minimized |
-| `start` | `window` | Follow a window. Without `window`, the focused one |
+| `start` | `window`, optional `native` and `adaptive` booleans | Follow a window. Without `window`, the focused one. Native follows the client rectangle. Adaptive lowers the image cap under sustained load. Both default to false |
 | `stop` | | Stop following |
 | `toggle` | | Stop, or start with the focused window |
 | `set` | `settings` | Change the settings named in the object. Invalid values change nothing |

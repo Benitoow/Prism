@@ -69,7 +69,7 @@ func (a *app) windows() []candidate {
 // own finds windows that make no sense to project: the desktop, the terminal
 // Prism runs in and the program that controls it.
 func (a *app) own(h hwnd) bool {
-	if slices.Contains([]string{"Progman", "WorkerW", "Shell_TrayWnd"}, h.text(getWindowClass)) {
+	if slices.Contains([]string{"Progman", "WorkerW", "Shell_TrayWnd", "PrismDesktop"}, h.text(getWindowClass)) {
 		return true
 	}
 	// Terminals give each program a hidden window that belongs to the real one.

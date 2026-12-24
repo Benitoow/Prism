@@ -100,7 +100,7 @@ The engine is complete and passes its tests with generated scenes on a Radeon 89
 Next steps:
 
 1. Play different games, record them and correct what the recordings show.
-2. Release version 0.3 and add a settings window. The engine already takes orders from [other programs](docs/PROTOCOL.md).
+2. Release version 0.3 together with the [settings app](.github/CONTRIBUTING.md#desktop-app), which already builds from source. Other programs can [control the engine](docs/PROTOCOL.md) as well.
 3. Test more graphics cards, [AMD](docs/AMD.md) first, then NVIDIA and Intel.
 4. Improve created images around thin objects, small text above fast scenery, scrolling text and camera cuts.
 5. Align the pointer with the enlarged picture. Evaluate HDR and laptops with two graphics chips.

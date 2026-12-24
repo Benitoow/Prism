@@ -4,7 +4,7 @@ These rules cover this repository. Read [CONTRIBUTING.md](.github/CONTRIBUTING.m
 
 - Check the repository root, working tree, active branch and upstream before editing. Preserve unrelated work. Keep code, documentation and diagnostics in English.
 - Prism is universal. It works on the finished picture of any window, so add no code, names or documentation for a single game. Stay independent of game files, process memory and plugins. Never bypass capture restrictions or anti-cheat. Use synthetic windows by default.
-- The engine lives in prism/, a Go program without cgo or dependencies.
+- The engine lives in prism/, a Go program without cgo or dependencies. The settings app in desktop/ is a separate module and only talks to it through docs/PROTOCOL.md.
 - For shader changes check crop bounds, odd padding, motion direction and resets. Test spatial mode without AMD files and AMD mode separately when available. Then update the compiled shaders as CONTRIBUTING.md describes.
 - Run the smallest relevant build and tests, then the full suite before release. Distinguish compilation, synthetic checks, live diagnostics and subjective performance.
 - Keep secrets, personal paths, user captures and AMD binaries out of commits. Preserve dependency notices and hash pins.

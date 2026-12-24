@@ -116,13 +116,20 @@ func (r *recorder) sampling() {
 	}
 	second := time.NewTicker(time.Second)
 	defer second.Stop()
+	sampled := false
 	for {
 		select {
 		case <-r.quit:
+			// Counter initialization can outlast a short recording. Preserve
+			// the first sample even when the first tick has not fired yet.
+			if !sampled && r.target.exists() {
+				r.sample(c, compositors)
+			}
 			return
 		case <-second.C:
 			if r.target.exists() {
 				r.sample(c, compositors)
+				sampled = true
 			}
 			r.flush()
 		}

@@ -24,6 +24,8 @@ type order struct {
 	Window   hwnd            `json:"window"`
 	Settings json.RawMessage `json:"settings"`
 	File     string          `json:"file"`
+	Native   bool            `json:"native,omitempty"`
+	Adaptive bool            `json:"adaptive,omitempty"`
 	local    bool            // from a hotkey or Prism itself, so nobody waits for an answer
 }
 
@@ -353,6 +355,9 @@ func (a *app) obey(o order) (rebuild bool) {
 		a.chosen = 0
 	case "start":
 		err = a.choose(o.Window)
+		if err == nil {
+			a.native, a.adaptive = o.Native, o.Adaptive
+		}
 	case "toggle":
 		if window := a.focused(); window != a.chosen {
 			err = a.choose(window)
